@@ -121,7 +121,7 @@ import { RemoteConnectionRecovery } from './components/remote/RemoteConnectionRe
 import { getStartupOnboardingAction } from './lib/startup-onboarding'
 import { dismissTransientUi } from './lib/dismiss-transient-ui'
 import { JeanLoadingScreen } from './components/shared/JeanLoadingScreen'
-import { ReconnectingPill } from './components/layout/ReconnectingPill'
+import { WebConnectionIndicator } from './components/layout/ReconnectingPill'
 import { NetworkOfflineScreen } from './components/shared/NetworkOfflineScreen'
 import { relaunchAfterUIStateSave } from './lib/ui-state-relaunch'
 
@@ -896,7 +896,7 @@ function App() {
   // Native remote clients keep the shell and show RemoteConnectionRecovery —
   // dismiss open overlays so they cannot trap pointer events (issue #623).
   // Pure web-access keeps the page: the transport reopens the socket and the
-  // overlay stays up until the page has caught up with the server.
+  // pill stays up until the page has caught up with the server.
   useEffect(() => {
     if (!webBackend) return
 
@@ -914,7 +914,7 @@ function App() {
         try {
           await resyncAfterReconnect(queryClient)
         } finally {
-          // A drop during the resync keeps the overlay for the next attempt.
+          // A drop during the resync keeps the pill for the next attempt.
           if (isTransportConnected()) setWebReconnecting(false)
         }
       },
@@ -1658,9 +1658,11 @@ function App() {
             phone drops it every time the PWA goes to the background). A
             small delayed pill replaces the old full-screen overlay; commands
             sent meanwhile queue until the socket reconnects (issue #75). */}
-        {webBackend && (webReconnecting || wsCheckingConnection) && (
-          <ReconnectingPill />
-        )}
+        <WebConnectionIndicator
+          webBackend={webBackend}
+          reconnecting={webReconnecting}
+          checking={wsCheckingConnection}
+        />
         {webBackend && <WsAuthErrorOverlay />}
         <NetworkOfflineScreen />
         {/* App-level dialog so quit confirmation wins over loading overlay

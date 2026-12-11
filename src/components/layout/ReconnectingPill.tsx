@@ -37,3 +37,17 @@ export function ReconnectingPill() {
     </div>
   )
 }
+
+/** Shows the pill only for web access while reconnecting or checking. */
+export function WebConnectionIndicator({
+  webBackend,
+  reconnecting,
+  checking,
+}: {
+  webBackend: boolean
+  reconnecting: boolean
+  checking: boolean
+}) {
+  if (!webBackend || !(reconnecting || checking)) return null
+  return <ReconnectingPill />
+}

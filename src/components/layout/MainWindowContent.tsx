@@ -67,7 +67,7 @@ if (import.meta.env.MODE !== 'test' && peekWebReloadState()) {
 }
 
 /** In-area placeholder while a view chunk loads; never covers the app. */
-function ViewLoading() {
+export function ViewLoading() {
   return (
     <div
       className="flex h-full w-full items-center justify-center"
