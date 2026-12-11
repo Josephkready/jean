@@ -1,6 +1,6 @@
 import type { AgentTask } from '@/services/agents'
 import type { ChatMessage, ToolCall } from '@/types/chat'
-import { extractJeanMcpBareToolName } from '@/components/chat/ToolCallInline'
+import { extractJeanMcpBareToolName } from '@/components/chat/tool-call-utils'
 import {
   assistantTextParts,
   coalesceContentBlocks,

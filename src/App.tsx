@@ -106,7 +106,11 @@ import {
 } from './lib/initial-data-cache'
 import { useExternalLinkInterceptor } from './hooks/useExternalLinkInterceptor'
 import { WebAccessAuthScreen } from './components/web/WebAccessAuthScreen'
-import { peekWebReloadState, saveWebReloadState } from './lib/web-reload-state'
+import {
+  clearWebReloadState,
+  peekWebReloadState,
+  saveWebReloadState,
+} from './lib/web-reload-state'
 import {
   clearConnectionSwitch,
   getActiveRemoteConnection,
@@ -185,13 +189,20 @@ function App() {
   const captureWebReloadState = useCallback(() => {
     const { sessionChatModalOpen, sessionChatModalWorktreeId } =
       useUIStore.getState()
-    if (!sessionChatModalOpen || !sessionChatModalWorktreeId) return
+    if (!sessionChatModalOpen || !sessionChatModalWorktreeId) {
+      // No chat open: do not reopen an older one on the next start.
+      clearWebReloadState()
+      return
+    }
 
     const { selectedProjectId } = useProjectsStore.getState()
     const { activeSessionIds, worktreePaths } = useChatStore.getState()
     const activeSessionId = activeSessionIds[sessionChatModalWorktreeId]
     const modalWorktreePath = worktreePaths[sessionChatModalWorktreeId]
-    if (!selectedProjectId || !activeSessionId || !modalWorktreePath) return
+    if (!selectedProjectId || !activeSessionId || !modalWorktreePath) {
+      clearWebReloadState()
+      return
+    }
 
     saveWebReloadState({
       projectId: selectedProjectId,
@@ -200,6 +211,22 @@ function App() {
       activeSessionId,
     })
   }, [])
+
+  // Web access: remember the open chat whenever the page goes to the
+  // background, so a relaunch (iOS kills backgrounded PWAs) opens straight
+  // into it instead of the project list (issue #75).
+  useEffect(() => {
+    if (!webBackend) return
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') captureWebReloadState()
+    }
+    document.addEventListener('visibilitychange', onHidden)
+    window.addEventListener('pagehide', captureWebReloadState)
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden)
+      window.removeEventListener('pagehide', captureWebReloadState)
+    }
+  }, [captureWebReloadState, webBackend])
 
   // Prevent a stray file drop from navigating the webview to file:// (which
   // would lock the whole window). Always-on catch-all for views without their

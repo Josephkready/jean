@@ -1,5 +1,12 @@
+/**
+ * The session open when the page was last hidden or reloaded. Web access
+ * reopens it on the next start so the user lands back in their chat.
+ *
+ * Kept in localStorage: iOS clears sessionStorage when it kills a backgrounded
+ * home-screen app, and a PWA relaunch must still restore the chat (issue #75).
+ */
 const STORAGE_KEY = 'jean:web-reload-state'
-const MAX_AGE_MS = 60_000
+export const WEB_RELOAD_STATE_MAX_AGE_MS = 12 * 60 * 60 * 1000
 
 export interface WebReloadState {
   projectId: string
@@ -12,9 +19,9 @@ interface StoredWebReloadState extends WebReloadState {
   savedAt: number
 }
 
-function clearWebReloadState(): void {
+export function clearWebReloadState(): void {
   try {
-    sessionStorage.removeItem(STORAGE_KEY)
+    localStorage.removeItem(STORAGE_KEY)
   } catch {
     // Storage can be unavailable in restricted browser contexts.
   }
@@ -22,7 +29,7 @@ function clearWebReloadState(): void {
 
 export function saveWebReloadState(state: WebReloadState): void {
   try {
-    sessionStorage.setItem(
+    localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({ ...state, savedAt: Date.now() })
     )
@@ -33,7 +40,7 @@ export function saveWebReloadState(state: WebReloadState): void {
 
 export function peekWebReloadState(): WebReloadState | null {
   try {
-    const raw = sessionStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return null
     const stored = JSON.parse(raw) as Partial<StoredWebReloadState>
     const {
@@ -49,7 +56,7 @@ export function peekWebReloadState(): WebReloadState | null {
       typeof modalWorktreePath !== 'string' ||
       typeof activeSessionId !== 'string' ||
       typeof savedAt !== 'number' ||
-      Date.now() - savedAt > MAX_AGE_MS
+      Date.now() - savedAt > WEB_RELOAD_STATE_MAX_AGE_MS
     ) {
       clearWebReloadState()
       return null

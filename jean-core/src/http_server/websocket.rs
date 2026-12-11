@@ -113,6 +113,7 @@ fn dispatch_client_invoke(
     resp_tx: &mpsc::UnboundedSender<String>,
     ordered_tail: &mut Option<tokio::task::JoinHandle<()>>,
 ) {
+    super::usage_stats::record(|| app.path().app_data_dir().ok(), &command);
     if command == "set_app_focus_state" {
         let resp = invoke_response(id, set_ws_client_focus(app, ui_client, &args));
         if let Ok(json) = serde_json::to_string(&resp) {

@@ -1,8 +1,6 @@
 import type { ToolCall } from '@/types/chat'
-import {
-  extractJeanMcpBareToolName,
-  normalizeToolCallForDisplay,
-} from './ToolCallInline'
+import { normalizeToolCallForDisplay } from './ToolCallInline'
+import { extractJeanMcpBareToolName } from './tool-call-utils'
 
 /**
  * Status for quiet (agent) chats: the text of the latest `set_status` call

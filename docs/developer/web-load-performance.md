@@ -1,0 +1,98 @@
+# Web access load performance
+
+How long it takes from opening Jean web access (the home-screen PWA on a
+phone) to being able to send a chat, how to measure it, and what keeps it
+fast. Background: issue #75 ("each time I open Jean it says reconnecting and
+takes a few seconds").
+
+## Measure it
+
+`scripts/measure-pwa-load.mjs` drives a real browser through the phone flow
+and prints medians:
+
+| Scenario | What it times |
+| --- | --- |
+| `cold` | empty cache: open URL → shell → tap project → rows → tap row → composer |
+| `warm` | reload with a warm cache (a PWA relaunch); notes whether the last chat reopened by itself |
+| `resume` | composer open, the WebSocket drops (iOS does this whenever the PWA goes to the background), the server is unreachable for `--drop-ms`, then: time until the composer is usable again, blocking overlay time, and whether the page reloaded |
+
+"Usable" means the composer (`[data-chat-input]`) is visible, no full-screen
+loading screen is up, and a WebSocket is open.
+
+Chromium runs with phone emulation, CDP network throttling (`--rtt`,
+`--down-kbps`) and CPU throttling (`--cpu`). CDP latency does not apply to
+WebSocket frames, so the harness proxies the socket and adds `rtt/2` in each
+direction. The defaults (180 ms RTT, 20 Mbit/s, 2× CPU) model a phone in
+Australia reaching the dante server over Tailscale.
+
+Run it against a sandbox server, never the live one: tapping a row opens a
+session and marks it read. Sandbox recipe (copy the data, then start
+`jean-server` with its own `HOME`, `JEAN_DATA_DIR`, a free port and
+`JEAN_RESOURCE_DIR` pointing at the build to test):
+
+```bash
+SB=/tmp/jean-perf; mkdir -p $SB/home $SB/data
+rsync -a ~/.local/share/jean/{preferences.json,projects.json,ui-state.json,ui-clients,sessions} $SB/data/
+env -i HOME=$SB/home PATH=/usr/bin:/bin JEAN_HEADLESS=1 JEAN_HOST=127.0.0.1 \
+  JEAN_PORT=28591 JEAN_NO_TOKEN=1 JEAN_DISABLE_UPDATE_CHECK=1 \
+  JEAN_DATA_DIR=$SB/data JEAN_RESOURCE_DIR=<repo with dist/> \
+  <jean-server binary> --headless &
+
+node scripts/measure-pwa-load.mjs --url http://127.0.0.1:28591/ \
+  --project jean --row "Base Session" --runs 5 --json /tmp/result.json
+```
+
+Stop the sandbox by its own PID (and the `codex app-server` it starts); never
+`pkill` broadly, the live `jean.service` runs real agent sessions.
+
+## Results (issue #75, 2026-12-11)
+
+Median of 5 runs, 180 ms RTT, 20 Mbit/s, 2× CPU, against a copy of real data.
+
+| | before | after |
+| --- | --- | --- |
+| resume: network back → can send | 2.4 s, then a full page reload (5/5) | **0.8 s**, no reload (0/5) |
+| warm reopen → can send | 0.8 s **plus two taps** (last chat not restored) | **0.7 s, no taps** (last chat restored 5/5) |
+| cold: open → can send | 3.2 s | 3.1 s |
+| eager JS on first load | 2.07 MB | 1.41 MB |
+
+The reconnect still shows the full-screen "Reconnecting to Jean..." screen
+while the socket is down; it now lasts until the socket is back instead of
+until a reload finishes. Replacing it with a small delayed pill is a separate
+UI change.
+
+## What keeps it fast
+
+- **No reload on a dropped socket.** The transport reopens the socket in
+  memory and `resyncAfterReconnect` (`src/services/reconnect-resync.ts`)
+  refreshes run state and queries. Only a restarted or updated server
+  (`reloadRequired`) reloads the page. Commands sent while the socket is down
+  queue and go out on reconnect.
+- **Reopen the last chat.** The open chat is saved to `localStorage` whenever
+  the page is hidden (`captureWebReloadState` in `App.tsx`, 12 h TTL in
+  `src/lib/web-reload-state.ts`). iOS clears `sessionStorage` when it kills a
+  backgrounded PWA, so `sessionStorage` is not enough. Closing the chat clears
+  the record. When a restore is pending, the canvas and session modal chunks
+  start loading at module evaluation, in parallel with `/api/init`.
+- **Keep rarely used surfaces out of the boot path.** The command palette (and
+  the settings search it pulls in), the agents page, the session modal and
+  terminal are lazy. See "Lazy views and modals" and "Icon chunk" in
+  `performance-patterns.md`. Do not start large chunks before `/api/init`
+  resolves on a cold start: that measured 2 s slower to the shell.
+
+## Which features are used
+
+The server counts the commands that web clients invoke over the WebSocket,
+per local day, in `<data dir>/command-usage.json` (only names and counts,
+never arguments; internal agent and MCP calls are not counted). Use it to
+decide what else can load lazily:
+
+```bash
+jq '.days | to_entries | last' ~/.local/share/jean/command-usage.json
+jq '[.days[] | to_entries[]] | group_by(.key)
+    | map({command: .[0].key, count: (map(.value) | add)})
+    | sort_by(-.count)' ~/.local/share/jean/command-usage.json
+```
+
+The file is written at most once a minute, so the last minute of counts can
+be lost when the server stops.
