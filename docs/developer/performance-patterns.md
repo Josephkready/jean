@@ -123,6 +123,27 @@ versions are migrated lazily by the count command. This keeps the normal badge
 path from deserializing every session's run history while preserving the full
 session query for the popover.
 
+### Lazy views and modals
+
+Modals, views, and large surfaces load with `lazyWithPreload`
+(`src/lib/lazy-preload.ts`) and are fetched when the app is idle with
+`preloadWhenIdle`. A lazy chunk renders only after all of its static imports
+have loaded, so a view must not statically import a surface that it only
+shows on request. `ProjectCanvasView` imports `SessionChatModal` lazily (it
+holds the whole chat window), and `ChatWindow` imports the terminal surfaces
+(xterm) lazily. Before this, the canvas waited for about 3 MB of JS. To get
+such a surface early, request it right after the view's own import (see
+`MainWindowContent`), not before it.
+
+### Icon chunk
+
+Icons that only lazy code uses go into one lazy `icons` chunk
+(`manualChunks` in `vite.config.ts`). Without it, Rollup makes a tiny shared
+chunk per icon group, and a lazy view waits for dozens of requests (about 40%
+of its chunks). `findBootIcons` keeps the icons that boot code imports by name
+in the entry. If boot starts to load the `icons` chunk, the build warns
+(`jean-icons-chunk-check`). Then find the import that `findBootIcons` misses.
+
 ### Git-status polling and cache writes
 
 `get_branch_status` runs several Git subprocesses and must not be launched more

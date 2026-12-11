@@ -65,6 +65,27 @@ impl RuntimeContext {
             .is_none()
     }
 
+    /// The managed `T`, created by `init` when none exists yet. Unlike
+    /// `manage`, concurrent callers all get the same value.
+    pub fn state_or_insert_with<T: Send + Sync + 'static>(
+        &self,
+        init: impl FnOnce() -> T,
+    ) -> State<'_, T> {
+        if let Some(state) = self.try_state::<T>() {
+            return state;
+        }
+        let value = self
+            .inner
+            .state
+            .write()
+            .expect("runtime state lock")
+            .entry(TypeId::of::<T>())
+            .or_insert_with(|| Arc::new(init()))
+            .clone();
+        let value = Arc::downcast::<T>(value).expect("managed state type");
+        State(value, PhantomData)
+    }
+
     pub fn try_state<T: Send + Sync + 'static>(&self) -> Option<State<'_, T>> {
         let value = self
             .inner
@@ -246,10 +267,21 @@ pub mod async_runtime {
     }
 
     pub fn set(handle: tokio::runtime::Handle) {
-        *HANDLE
-            .get_or_init(|| Mutex::new(None))
-            .lock()
-            .expect("async runtime handle lock") = Some(handle);
+        replace(Some(handle));
+    }
+
+    /// Swap the global handle and return the previous one. Tests use it to
+    /// put the old value back so later tests do not spawn onto their runtime.
+    pub(crate) fn replace(
+        handle: Option<tokio::runtime::Handle>,
+    ) -> Option<tokio::runtime::Handle> {
+        std::mem::replace(
+            &mut *HANDLE
+                .get_or_init(|| Mutex::new(None))
+                .lock()
+                .expect("async runtime handle lock"),
+            handle,
+        )
     }
 }
 
@@ -306,16 +338,24 @@ mod tests {
 
     #[tokio::test]
     async fn async_runtime_can_spawn_from_background_threads() {
-        // The handle is process-global. Leak the runtime: a handle to a dropped
-        // runtime silently discards every task later tests spawn.
+        // The handle is process-global: hold the registry test lock and put
+        // the previous handle back, or tests that expect their spawned work to
+        // stay unpolled (chat::startup_scan) see it run on this runtime.
+        let _registry = crate::chat::registry::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Leak the runtime: a handle to a dropped runtime silently discards
+        // every task spawned on it.
         let runtime: &'static tokio::runtime::Runtime =
             Box::leak(Box::new(tokio::runtime::Runtime::new().unwrap()));
-        async_runtime::set(runtime.handle().clone());
+        let previous = async_runtime::replace(Some(runtime.handle().clone()));
 
         let task = std::thread::spawn(|| async_runtime::spawn(async { 7 }))
             .join()
             .expect("background thread should access the runtime");
+        let result = task.await;
+        async_runtime::replace(previous);
 
-        assert_eq!(task.await.unwrap(), 7);
+        assert_eq!(result.unwrap(), 7);
     }
 }

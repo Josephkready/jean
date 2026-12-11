@@ -95,7 +95,7 @@ export function touchRecentSessionCaches(
   )
 }
 
-/** Check if an error is from a WebSocket disconnect (suppress toasts before reload). */
+/** Check if an error is from a WebSocket disconnect (no toast: the app resyncs on reconnect). */
 function isWsDisconnectError(error: unknown): boolean {
   const msg = error instanceof Error ? error.message : String(error)
   return msg.includes('WebSocket disconnected')
@@ -1670,6 +1670,7 @@ export function restoreLastSentPrompt(sessionId: string): boolean {
 }
 
 /** Ids of returned queued prompts this client already put back. */
+const RETURNED_QUEUED_MESSAGE_ID_CAP = 500
 const returnedQueuedMessageIds = new Set<string>()
 
 /**
@@ -1685,6 +1686,10 @@ export function restoreReturnedQueuedMessage(
 ): boolean {
   if (returnedQueuedMessageIds.has(message.id)) return false
   returnedQueuedMessageIds.add(message.id)
+  if (returnedQueuedMessageIds.size > RETURNED_QUEUED_MESSAGE_ID_CAP) {
+    const oldest = returnedQueuedMessageIds.values().next().value
+    if (oldest !== undefined) returnedQueuedMessageIds.delete(oldest)
+  }
   const images = message.pendingImages ?? []
   const files = message.pendingFiles ?? []
   const skills = message.pendingSkills ?? []
@@ -1826,16 +1831,16 @@ export function awaitUserTurnOutcome(
   }
   clearUserTurnOutcome(sessionId)
   return new Promise(resolve => {
+    const finish = (outcome: UserTurnOutcome) => {
+      clearTimeout(timer)
+      resolve(outcome)
+    }
     const timer = setTimeout(() => {
       if (userTurnWaiters.get(sessionId) === finish) {
         userTurnWaiters.delete(sessionId)
       }
       resolve('not_accepted')
     }, timeoutMs)
-    const finish = (outcome: UserTurnOutcome) => {
-      clearTimeout(timer)
-      resolve(outcome)
-    }
     userTurnWaiters.set(sessionId, finish)
   })
 }

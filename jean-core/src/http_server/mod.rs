@@ -4,6 +4,7 @@ pub mod dispatch;
 pub mod push;
 pub mod server;
 pub mod session;
+pub mod usage_stats;
 pub mod websocket;
 
 use serde::Serialize;

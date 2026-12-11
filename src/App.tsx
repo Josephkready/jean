@@ -12,8 +12,8 @@ import {
   setAppDataDir,
   hasPreloadedData,
   listen,
-  onEstablishedWsDisconnect,
-  waitUntilBackendReachable,
+  isTransportConnected,
+  onWsRecovery,
   usesWebSocketBackend,
   signInToWebAccess,
   type InitialData,
@@ -33,6 +33,7 @@ import {
   refreshRunStates,
   refreshRunStatesOnFocus,
 } from '@/services/run-states'
+import { resyncAfterReconnect } from '@/services/reconnect-resync'
 import { serverConnectionManager } from '@/lib/server-connections'
 import { invalidateMcpServers } from '@/services/mcp'
 import { mergeWorktreesPreservingOptimistic } from '@/lib/worktree-list-cache'
@@ -105,7 +106,11 @@ import {
 } from './lib/initial-data-cache'
 import { useExternalLinkInterceptor } from './hooks/useExternalLinkInterceptor'
 import { WebAccessAuthScreen } from './components/web/WebAccessAuthScreen'
-import { peekWebReloadState, saveWebReloadState } from './lib/web-reload-state'
+import {
+  clearWebReloadState,
+  peekWebReloadState,
+  saveWebReloadState,
+} from './lib/web-reload-state'
 import {
   clearConnectionSwitch,
   getActiveRemoteConnection,
@@ -184,13 +189,20 @@ function App() {
   const captureWebReloadState = useCallback(() => {
     const { sessionChatModalOpen, sessionChatModalWorktreeId } =
       useUIStore.getState()
-    if (!sessionChatModalOpen || !sessionChatModalWorktreeId) return
+    if (!sessionChatModalOpen || !sessionChatModalWorktreeId) {
+      // No chat open: do not reopen an older one on the next start.
+      clearWebReloadState()
+      return
+    }
 
     const { selectedProjectId } = useProjectsStore.getState()
     const { activeSessionIds, worktreePaths } = useChatStore.getState()
     const activeSessionId = activeSessionIds[sessionChatModalWorktreeId]
     const modalWorktreePath = worktreePaths[sessionChatModalWorktreeId]
-    if (!selectedProjectId || !activeSessionId || !modalWorktreePath) return
+    if (!selectedProjectId || !activeSessionId || !modalWorktreePath) {
+      clearWebReloadState()
+      return
+    }
 
     saveWebReloadState({
       projectId: selectedProjectId,
@@ -199,6 +211,22 @@ function App() {
       activeSessionId,
     })
   }, [])
+
+  // Web access: remember the open chat whenever the page goes to the
+  // background, so a relaunch (iOS kills backgrounded PWAs) opens straight
+  // into it instead of the project list (issue #75).
+  useEffect(() => {
+    if (!webBackend) return
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') captureWebReloadState()
+    }
+    document.addEventListener('visibilitychange', onHidden)
+    window.addEventListener('pagehide', captureWebReloadState)
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden)
+      window.removeEventListener('pagehide', captureWebReloadState)
+    }
+  }, [captureWebReloadState, webBackend])
 
   // Prevent a stray file drop from navigating the webview to file:// (which
   // would lock the whole window). Always-on catch-all for views without their
@@ -866,27 +894,37 @@ function App() {
   // listeners attach; WS buffers events until React listeners register.
   // Native remote clients keep the shell and show RemoteConnectionRecovery —
   // dismiss open overlays so they cannot trap pointer events (issue #623).
-  // Pure web-access reloads so in-memory UI state is rebuilt cleanly.
+  // Pure web-access keeps the page: the transport reopens the socket and the
+  // overlay stays up until the page has caught up with the server.
   useEffect(() => {
     if (!webBackend) return
 
-    return onEstablishedWsDisconnect(() => {
-      if (isNativeApp()) {
-        dismissTransientUi()
-        return
-      }
-      // Reloading while the network switches (Wi-Fi to cellular) lands on
-      // the browser's offline page with no way back. Reload only once the
-      // server answers again.
-      logger.info('WebSocket disconnected, waiting for server before reload')
-      setWebReconnecting(true)
-      void waitUntilBackendReachable().then(() => {
-        logger.info('WebSocket disconnected, reloading web app')
+    return onWsRecovery({
+      disconnected: () => {
+        if (isNativeApp()) {
+          dismissTransientUi()
+          return
+        }
+        logger.info('WebSocket disconnected, reconnecting')
+        setWebReconnecting(true)
+      },
+      reconnected: async () => {
+        logger.info('WebSocket reconnected, resyncing')
+        try {
+          await resyncAfterReconnect(queryClient)
+        } finally {
+          // A drop during the resync keeps the overlay for the next attempt.
+          if (isTransportConnected()) setWebReconnecting(false)
+        }
+      },
+      // A restarted or updated server cannot be resynced in this page.
+      reloadRequired: () => {
+        logger.info('Server changed while disconnected, reloading web app')
         captureWebReloadState()
         window.location.reload()
-      })
+      },
     })
-  }, [captureWebReloadState, webBackend])
+  }, [captureWebReloadState, queryClient, webBackend])
 
   // Headless background investigation - starts investigations on background
   // worktrees (CMD+Click) without opening the session modal
@@ -895,35 +933,42 @@ function App() {
   // One-time: detect installed backends and set magic prompt defaults accordingly
   useMagicPromptAutoDefaults()
 
-  // A fresh page bootstrap is faster and more reliable than repairing stale
-  // in-memory state. The backend keeps long-running jobs and
-  // terminals alive, so reloading behaves like reopening Jean without losing
-  // backend work.
   const wsConnected = useWsConnectionStatus()
   const wsCheckingConnection = useWsConnectionChecking()
+  const webConnectedOnceRef = useRef(false)
   useEffect(() => {
     if (!webBackend || !wsConnected) return
+    // Web access resyncs a reconnect in the recovery handler above.
+    if (!isNativeApp()) {
+      if (webConnectedOnceRef.current) return
+      webConnectedOnceRef.current = true
+    }
 
     // First connect: invalidate non-preloaded queries. If the HTTP preload
     // failed, invalidate everything so it fetches over the open WebSocket.
+    // `cancelRefetch: false`: a query whose request waited for this socket is
+    // already loading and is not sent twice.
     if (hasPreloadedData()) {
       logger.info('WebSocket connected, invalidating dynamic queries')
-      queryClient.invalidateQueries({
-        predicate: query => {
-          const key = query.queryKey[0]
-          return (
-            key !== 'projects' &&
-            key !== 'preferences' &&
-            key !== 'ui-state' &&
-            key !== 'chat'
-          )
+      queryClient.invalidateQueries(
+        {
+          predicate: query => {
+            const key = query.queryKey[0]
+            return (
+              key !== 'projects' &&
+              key !== 'preferences' &&
+              key !== 'ui-state' &&
+              key !== 'chat'
+            )
+          },
         },
-      })
+        { cancelRefetch: false }
+      )
     } else {
       logger.warn(
         'WebSocket connected without preloaded data, invalidating all queries'
       )
-      queryClient.invalidateQueries()
+      queryClient.invalidateQueries(undefined, { cancelRefetch: false })
     }
 
     // Native desktop keeps its shell across remote socket drops, so a run

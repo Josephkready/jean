@@ -19,9 +19,9 @@ import { isFolder } from '@/types/projects'
 import { useInstalledBackends } from '@/hooks/useInstalledBackends'
 import { scheduleIdleWork } from '@/lib/idle'
 import { lazyWithPreload, preloadWhenIdle } from '@/lib/lazy-preload'
+import { peekWebReloadState } from '@/lib/web-reload-state'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { JeanLoadingScreen } from '@/components/shared/JeanLoadingScreen'
-import { AgentPage } from '@/components/agents/AgentPage'
 import { AgentNotificationsListener } from '@/components/agents/AgentNotificationsListener'
 import { useShowAgents } from '@/components/agents/agents-feature'
 import { ServerOfflineView, useUnreachableServer } from './ServerOfflineView'
@@ -32,11 +32,40 @@ const ChatWindow = lazyWithPreload(() =>
   }))
 )
 
-const ProjectCanvasView = lazyWithPreload(() =>
-  import('@/components/dashboard/ProjectCanvasView').then(mod => ({
-    default: mod.ProjectCanvasView,
+const ProjectCanvasView = lazyWithPreload(() => {
+  const canvas = import('@/components/dashboard/ProjectCanvasView')
+  // The canvas opens sessions in this modal. Request it right after the
+  // canvas so it arrives next, without delaying the canvas.
+  void import('@/components/chat/SessionChatModal').catch(() => undefined)
+  return canvas.then(mod => ({ default: mod.ProjectCanvasView }))
+})
+
+// Agents are opt-in; a chat-only session never loads their page.
+const AgentPage = lazyWithPreload(() =>
+  import('@/components/agents/AgentPage').then(mod => ({
+    default: mod.AgentPage,
   }))
 )
+
+/**
+ * Every session opens on the project canvas, so fetch its chunk as soon as
+ * the shell is up. The larger chat chunk waits for an idle slot: fetching it
+ * at once measured slower (it competes with the first project tap), and a
+ * restored chat requests it on render anyway (issue #75).
+ */
+function startViewPreload(): () => void {
+  void ProjectCanvasView.preload().catch(() => undefined)
+  return preloadWhenIdle([ChatWindow.preload])
+}
+
+// A relaunch that will reopen the last chat (see web-reload-state) needs the
+// canvas, the session modal and the chat window at once. Fetch them now, in
+// parallel with the /api/init preload; on a PWA relaunch they come from the
+// HTTP cache, so they do not compete with it. Without a pending restore the
+// fetch waits for the shell (above), which measured faster on a cold start.
+if (import.meta.env.MODE !== 'test' && peekWebReloadState()) {
+  void ProjectCanvasView.preload().catch(() => undefined)
+}
 
 interface MainWindowContentProps {
   children?: React.ReactNode
@@ -76,10 +105,7 @@ export const MainWindowContent = memo(function MainWindowContent({
   const [backendCheckReady, setBackendCheckReady] = useState(false)
   useEffect(() => scheduleIdleWork(() => setBackendCheckReady(true), 1500), [])
   // Switching between canvas and chat must not wait for the other view's chunk.
-  useEffect(
-    () => preloadWhenIdle([ChatWindow.preload, ProjectCanvasView.preload]),
-    []
-  )
+  useEffect(() => startViewPreload(), [])
 
   const realProjects = projects.filter(p => !isFolder(p))
 
@@ -249,7 +275,13 @@ export const MainWindowContent = memo(function MainWindowContent({
           className="relative flex h-full w-full min-w-0 flex-col bg-background"
           data-testid="mobile-swipe-open-sidebar"
         >
-          {showAgents ? <AgentPage /> : nonChatContent}
+          {showAgents ? (
+            <Suspense fallback={null}>
+              <AgentPage />
+            </Suspense>
+          ) : (
+            nonChatContent
+          )}
         </div>
       )}
     </div>

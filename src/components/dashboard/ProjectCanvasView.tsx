@@ -142,7 +142,6 @@ import { isBaseSession, type Project, type Worktree } from '@/types/projects'
 import { getEditorLabel, getTerminalLabel } from '@/types/preferences'
 import type { LabelData, Session, WorktreeSessions } from '@/types/chat'
 import { countUnreadFailedWorkflowRuns } from '@/components/shared/workflow-run-utils'
-import { SessionChatModal } from '@/components/chat/SessionChatModal'
 import {
   getStackedBaseBranch,
   resolveStackedOnPr,
@@ -229,6 +228,14 @@ import {
   sortByCanvasRowState,
   type CanvasRowState,
 } from './canvas-row-state'
+// The session modal holds the whole chat window (and through it the
+// terminal). Importing it statically made the canvas wait for megabytes of
+// JS before it could show the worktree list. From upstream e4bac969.
+const SessionChatModal = lazyWithPreload(() =>
+  import('@/components/chat/SessionChatModal').then(mod => ({
+    default: mod.SessionChatModal,
+  }))
+)
 const GitDiffModal = lazyWithPreload(() =>
   import('@/components/chat/GitDiffModal').then(mod => ({
     default: mod.GitDiffModal,
@@ -1127,7 +1134,12 @@ export function ProjectCanvasView({
   project,
 }: ProjectCanvasViewProps) {
   useEffect(
-    () => preloadWhenIdle([GitDiffModal.preload, LinkedProjectsModal.preload]),
+    () =>
+      preloadWhenIdle([
+        SessionChatModal.preload,
+        GitDiffModal.preload,
+        LinkedProjectsModal.preload,
+      ]),
     []
   )
   const { data: preferences } = usePreferences(project.serverId)
@@ -1924,6 +1936,11 @@ export function ProjectCanvasView({
   useLayoutEffect(() => {
     selectedModalWorktreeSnapshotRef.current = selectedModalWorktree
   }, [selectedModalWorktree])
+  const sessionModalOpen =
+    !!selectedWorktreeModal && !!selectedModalWorktree && !!project
+  // Mount the session modal on its first open, then keep it mounted.
+  const [sessionModalMounted, setSessionModalMounted] = useState(false)
+  if (sessionModalOpen && !sessionModalMounted) setSessionModalMounted(true)
 
   useEffect(() => {
     const reloadState = consumeWebReloadState(projectId)
@@ -4063,15 +4080,19 @@ export function ProjectCanvasView({
       </AlertDialog>
 
       {/* Session Chat Modal */}
-      <SessionChatModal
-        worktreeId={selectedWorktreeModal?.worktreeId ?? ''}
-        worktreePath={selectedWorktreeModal?.worktreePath ?? ''}
-        worktree={selectedModalWorktree}
-        project={project ?? null}
-        isOpen={!!selectedWorktreeModal && !!selectedModalWorktree && !!project}
-        onClose={handleCloseSessionModal}
-        onRequestCloseWorktree={handleRequestCloseModalWorktree}
-      />
+      {sessionModalMounted && (
+        <Suspense fallback={null}>
+          <SessionChatModal
+            worktreeId={selectedWorktreeModal?.worktreeId ?? ''}
+            worktreePath={selectedWorktreeModal?.worktreePath ?? ''}
+            worktree={selectedModalWorktree}
+            project={project ?? null}
+            isOpen={sessionModalOpen}
+            onClose={handleCloseSessionModal}
+            onRequestCloseWorktree={handleRequestCloseModalWorktree}
+          />
+        </Suspense>
+      )}
 
       {/* Git Diff Modal (CMD+G on canvas) */}
       <Suspense fallback={null}>

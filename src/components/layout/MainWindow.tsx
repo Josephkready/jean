@@ -19,7 +19,6 @@ import { DevModeBanner } from './DevModeBanner'
 import { SidebarWidthProvider } from './SidebarWidthContext'
 import { SidebarHoverPreview } from './SidebarHoverPreview'
 import { MainWindowContent } from './MainWindowContent'
-import { CommandPalette } from '@/components/command-palette/CommandPalette'
 import { BranchConflictDialog } from '@/components/worktree/BranchConflictDialog'
 import { ImportExistingWorktreeDialog } from '@/components/worktree/ImportExistingWorktreeDialog'
 import { TeardownOutputDialog } from '@/components/worktree/TeardownOutputDialog'
@@ -44,6 +43,13 @@ const MobileFileBrowser = lazyWithPreload(() =>
 const FileContentModal = lazyWithPreload(() =>
   import('@/components/chat/FileContentModal').then(mod => ({
     default: mod.FileContentModal,
+  }))
+)
+// The palette pulls in settings search (and the Magic Prompts pane), which a
+// chat-only session never needs at startup (issue #75).
+const CommandPalette = lazyWithPreload(() =>
+  import('@/components/command-palette/CommandPalette').then(mod => ({
+    default: mod.CommandPalette,
   }))
 )
 const PreferencesDialog = lazyWithPreload(() =>
@@ -180,6 +186,7 @@ const CloseWorktreeDialog = lazyWithPreload(() =>
 // sidebar) also cover their mobile and agent copies.
 const IDLE_PRELOADS = [
   LeftSideBar,
+  CommandPalette,
   NewSessionModeModal,
   MagicModal,
   CommitModal,
@@ -308,6 +315,7 @@ export function MainWindow() {
   const activeWorktreeId = useChatStore(state => state.activeWorktreeId)
   const selectedProjectId = useProjectsStore(state => state.selectedProjectId)
   const preferencesOpen = useUIStore(state => state.preferencesOpen)
+  const commandPaletteOpen = useUIStore(state => state.commandPaletteOpen)
   const commitModalOpen = useUIStore(state => state.commitModalOpen)
   const onboardingOpen = useUIStore(state => state.onboardingOpen)
   const featureTourOpen = useUIStore(state => state.featureTourOpen)
@@ -558,6 +566,7 @@ export function MainWindow() {
     [fileBrowserSize, setFileBrowserSize]
   )
 
+  const shouldRenderCommandPalette = useRetainedMount(commandPaletteOpen)
   const shouldRenderPreferencesDialog = useRetainedMount(preferencesOpen)
   const shouldRenderProjectSettingsDialog = useRetainedMount(
     projectSettingsDialogOpen
@@ -821,7 +830,11 @@ export function MainWindow() {
       </div>
 
       {/* Global UI Components (hidden until triggered) */}
-      <CommandPalette />
+      {shouldRenderCommandPalette && (
+        <Suspense fallback={null}>
+          <CommandPalette />
+        </Suspense>
+      )}
       {/* Global attachment/image preview (opened from chat messages) */}
       <PreviewDialogHost />
       {/* Global file viewer/editor (tool clicks + file browser) */}

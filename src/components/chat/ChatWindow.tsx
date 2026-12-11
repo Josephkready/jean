@@ -270,14 +270,22 @@ const LinkedProjectsModal = lazyWithPreload(() =>
     default: mod.LinkedProjectsModal,
   }))
 )
+// The terminal (xterm) is large and only shown on request, so the chat
+// renders without waiting for it.
+const TerminalPanel = lazyWithPreload(() =>
+  import('./TerminalPanel').then(mod => ({ default: mod.TerminalPanel }))
+)
+const FullScreenTerminalSurface = lazyWithPreload(() =>
+  import('./FullScreenTerminalSurface').then(mod => ({
+    default: mod.FullScreenTerminalSurface,
+  }))
+)
 import {
   ResizablePanelGroup,
   ResizablePanel,
   ResizableHandle,
   type ImperativePanelHandle,
 } from '@/components/ui/resizable'
-import { TerminalPanel } from './TerminalPanel'
-import { FullScreenTerminalSurface } from './FullScreenTerminalSurface'
 import { useTerminalStore } from '@/store/terminal-store'
 
 // Extracted hooks (useStreamingEvents is now in App.tsx for global persistence)
@@ -391,6 +399,8 @@ export const ChatWindow = memo(function ChatWindow(
         LoadContextModal.preload,
         LinkedProjectsModal.preload,
         MermaidBlock.preload,
+        TerminalPanel.preload,
+        FullScreenTerminalSurface.preload,
       ]),
     []
   )
@@ -2760,13 +2770,15 @@ const ChatWindowContent = memo(function ChatWindowContent({
           codeRabbitPrAvailable={Boolean(worktree?.pr_number)}
         />
         {isTerminalPrimarySurface ? (
-          <FullScreenTerminalSurface
-            worktreeId={activeWorktreeId}
-            worktreePath={activeWorktreePath}
-            sessionId={activeSessionId}
-            terminalId={sessionTerminalId}
-            showMagicButton={!isModal && !zenMode && !project?.server}
-          />
+          <Suspense fallback={null}>
+            <FullScreenTerminalSurface
+              worktreeId={activeWorktreeId}
+              worktreePath={activeWorktreePath}
+              sessionId={activeSessionId}
+              terminalId={sessionTerminalId}
+              showMagicButton={!isModal && !zenMode && !project?.server}
+            />
+          </Suspense>
         ) : isTerminalAwaitingReconnect ? (
           <div className="flex min-h-0 flex-1 items-center justify-center p-6">
             <div className="flex max-w-md flex-col items-center gap-3 text-center">
@@ -3922,10 +3934,12 @@ const ChatWindowContent = memo(function ChatWindowContent({
                       onCollapse={handleTerminalCollapse}
                       onExpand={handleTerminalExpand}
                     >
-                      <TerminalPanel
-                        isCollapsed={!terminalVisible}
-                        onExpand={handleTerminalExpand}
-                      />
+                      <Suspense fallback={null}>
+                        <TerminalPanel
+                          isCollapsed={!terminalVisible}
+                          onExpand={handleTerminalExpand}
+                        />
+                      </Suspense>
                     </ResizablePanel>
                   </>
                 )}
