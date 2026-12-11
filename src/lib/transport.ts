@@ -849,6 +849,8 @@ export class WsTransport {
    *  send no interval and keep the legacy timeout. */
   private inboundTimeout = FIRST_HEARTBEAT_TIMEOUT
   private networkType = getNetworkInformation()?.type
+  private static readonly WAKE_CHECK_DEBOUNCE_MS = 1_000
+  private lastWakeCheckAt = 0
   private queue: { id: string; data: string }[] = []
   /** Events received while the app resyncs after a reconnect. */
   private heldEvents: WsMessage[] | null = null
@@ -1600,7 +1602,12 @@ export class WsTransport {
         }
         return
       }
-      if (!this.config && !isNativeApp()) this.checkConnectionAfterWake()
+      if (!this.config && !isNativeApp()) {
+        const now = Date.now()
+        if (now - this.lastWakeCheckAt < WsTransport.WAKE_CHECK_DEBOUNCE_MS) return
+        this.lastWakeCheckAt = now
+        this.checkConnectionAfterWake()
+      }
       return
     }
 

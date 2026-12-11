@@ -279,8 +279,6 @@ pub fn fire_due(app: &AppHandle) {
                 tool_call_id: entry.tool_call_id.clone(),
             },
         );
-
-        let _ = (entry.delay_seconds, entry.scheduled_at_unix);
     }
 }
 

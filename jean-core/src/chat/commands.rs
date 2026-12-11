@@ -3646,7 +3646,7 @@ async fn send_chat_message_inner(
     // Failures are non-fatal — chat should still proceed.
     // Server projects use a non-git scratch folder; git would walk up to a
     // parent repo, so they have no checkpoints.
-    let checkpoint_id = if crate::projects::is_server_worktree(&app, &worktree_id) {
+    if crate::projects::is_server_worktree(&app, &worktree_id) {
         None
     } else {
         match crate::projects::checkpoints::create_checkpoint(
@@ -3698,7 +3698,6 @@ async fn send_chat_message_inner(
             }
         }
     };
-    let _ = checkpoint_id;
 
     // Write input file with the effective backend prompt. Hidden handoff context
     // is intentionally not stored as the visible user message in metadata.
@@ -6485,14 +6484,16 @@ pub(crate) fn persist_codex_goal(
         }
         Ok(())
     })?;
-    let _ = app.emit_all(
+    if let Err(e) = app.emit_all(
         "chat:codex_goal",
         &CodexGoalEvent {
             session_id: session_id.to_string(),
             worktree_id: worktree_id.to_string(),
             goal,
         },
-    );
+    ) {
+        log::warn!("Failed to emit chat:codex_goal for session {session_id}: {e}");
+    }
     Ok(())
 }
 
