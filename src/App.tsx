@@ -121,6 +121,7 @@ import { RemoteConnectionRecovery } from './components/remote/RemoteConnectionRe
 import { getStartupOnboardingAction } from './lib/startup-onboarding'
 import { dismissTransientUi } from './lib/dismiss-transient-ui'
 import { JeanLoadingScreen } from './components/shared/JeanLoadingScreen'
+import { ReconnectingPill } from './components/layout/ReconnectingPill'
 import { NetworkOfflineScreen } from './components/shared/NetworkOfflineScreen'
 import { relaunchAfterUIStateSave } from './lib/ui-state-relaunch'
 
@@ -1653,13 +1654,12 @@ function App() {
     <ErrorBoundary>
       <ThemeProvider>
         <MainWindow />
-        {webBackend && webReconnecting ? (
-          <JeanLoadingScreen message="Reconnecting to Jean..." onTop />
-        ) : (
-          webBackend &&
-          wsCheckingConnection && (
-            <JeanLoadingScreen message="Checking connection to Jean..." onTop />
-          )
+        {/* Keep the last data on screen while the socket comes back (the
+            phone drops it every time the PWA goes to the background). A
+            small delayed pill replaces the old full-screen overlay; commands
+            sent meanwhile queue until the socket reconnects (issue #75). */}
+        {webBackend && (webReconnecting || wsCheckingConnection) && (
+          <ReconnectingPill />
         )}
         {webBackend && <WsAuthErrorOverlay />}
         <NetworkOfflineScreen />

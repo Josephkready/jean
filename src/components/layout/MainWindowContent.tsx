@@ -21,7 +21,6 @@ import { scheduleIdleWork } from '@/lib/idle'
 import { lazyWithPreload, preloadWhenIdle } from '@/lib/lazy-preload'
 import { peekWebReloadState } from '@/lib/web-reload-state'
 import { useIsMobile } from '@/hooks/use-mobile'
-import { JeanLoadingScreen } from '@/components/shared/JeanLoadingScreen'
 import { AgentNotificationsListener } from '@/components/agents/AgentNotificationsListener'
 import { useShowAgents } from '@/components/agents/agents-feature'
 import { ServerOfflineView, useUnreachableServer } from './ServerOfflineView'
@@ -65,6 +64,19 @@ function startViewPreload(): () => void {
 // fetch waits for the shell (above), which measured faster on a cold start.
 if (import.meta.env.MODE !== 'test' && peekWebReloadState()) {
   void ProjectCanvasView.preload().catch(() => undefined)
+}
+
+/** In-area placeholder while a view chunk loads; never covers the app. */
+function ViewLoading() {
+  return (
+    <div
+      className="flex h-full w-full items-center justify-center"
+      role="status"
+      aria-label="Loading"
+    >
+      <Loader2 className="size-5 animate-spin text-muted-foreground" />
+    </div>
+  )
 }
 
 interface MainWindowContentProps {
@@ -157,7 +169,7 @@ export const MainWindowContent = memo(function MainWindowContent({
   const nonChatContent = unreachableServer ? (
     <ServerOfflineView server={unreachableServer} />
   ) : selectedProjectId && selectedProject ? (
-    <Suspense fallback={<JeanLoadingScreen />}>
+    <Suspense fallback={<ViewLoading />}>
       <ProjectCanvasView
         key={selectedProjectId}
         projectId={selectedProjectId}
@@ -165,7 +177,7 @@ export const MainWindowContent = memo(function MainWindowContent({
       />
     </Suspense>
   ) : selectedProjectId ? (
-    <JeanLoadingScreen />
+    <ViewLoading />
   ) : children ? (
     children
   ) : projectsLoadError && projects.length === 0 ? (
@@ -276,7 +288,7 @@ export const MainWindowContent = memo(function MainWindowContent({
           data-testid="mobile-swipe-open-sidebar"
         >
           {showAgents ? (
-            <Suspense fallback={null}>
+            <Suspense fallback={<ViewLoading />}>
               <AgentPage />
             </Suspense>
           ) : (

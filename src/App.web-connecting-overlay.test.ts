@@ -26,21 +26,15 @@ describe('web connecting overlay', () => {
     expect(source).toContain(
       "import { JeanLoadingScreen } from './components/shared/JeanLoadingScreen'"
     )
-    // Preload and WS fallback share one path; wake check covers the mounted view.
+    // Preload and WS fallback share one path. A dropped socket or the wake
+    // check keeps the mounted view under a small pill (issue #75).
     expect(source.match(/<JeanLoadingScreen \/>/g)).toHaveLength(1)
-    expect(source).toContain('message="Checking connection to Jean..." onTop')
-    expect(source.indexOf('<MainWindow />')).toBeLessThan(
-      source.indexOf('message="Checking connection to Jean..." onTop')
-    )
     expect(source).toContain('connectTransport()')
     expect(source).toContain('blockOnWs')
-    expect(source).toContain('wsCheckingConnection && (')
-    expect(source).toContain('Checking connection to Jean...')
+    expect(source).toContain('(webReconnecting || wsCheckingConnection)')
+    expect(source).not.toContain('Reconnecting to Jean...')
+    expect(source).not.toContain('Checking connection to Jean...')
     expect(source).not.toContain('Jean is loading...')
-    // A dropped WebSocket covers the view until it reconnected and resynced.
-    expect(source).toContain(
-      'webReconnecting ? (\n          <JeanLoadingScreen message="Reconnecting to Jean..." onTop />'
-    )
     expect(loadingScreenSource).not.toContain('animate-spin')
     expect(loadingScreenSource).not.toContain('size-[32px]')
     expect(loadingScreenSource).toMatch(/<p\s+role="status"/)
