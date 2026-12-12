@@ -8,6 +8,7 @@ const hook = vi.hoisted(() => ({
   state: 'idle' as string,
   start: vi.fn(),
   stop: vi.fn(),
+  cancel: vi.fn(),
   options: null as null | {
     onText: (text: string, done: boolean) => void
     onError: (message: string) => void
@@ -17,7 +18,12 @@ const hook = vi.hoisted(() => ({
 vi.mock('./hooks/useDictation', () => ({
   useDictation: (options: typeof hook.options) => {
     hook.options = options
-    return { state: hook.state, start: hook.start, stop: hook.stop }
+    return {
+      state: hook.state,
+      start: hook.start,
+      stop: hook.stop,
+      cancel: hook.cancel,
+    }
   },
 }))
 
@@ -35,6 +41,7 @@ beforeEach(() => {
   hook.state = 'idle'
   hook.start.mockReset()
   hook.stop.mockReset()
+  hook.cancel.mockReset()
   vi.mocked(toast.error).mockClear()
   ta = document.createElement('textarea')
   document.body.appendChild(ta)
@@ -97,5 +104,46 @@ describe('DictationButton', () => {
     expect(ta.selectionStart).toBe(
       ta.value.indexOf('hello there') + 'hello there'.length
     )
+  })
+
+  // #79: a message sent while listening came back into the input, because
+  // the next dictation update rewrote the cleared box.
+  it('stops dictation and writes nothing more once a send clears the input (#79)', () => {
+    ta.value = ''
+    const { rerender } = render(<DictationButton inputRef={{ current: ta }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' }))
+    hook.state = 'recording'
+    rerender(<DictationButton inputRef={{ current: ta }} />)
+    act(() => hook.options?.onText('fix the login bug', false))
+    expect(ta.value).toBe('fix the login bug')
+
+    ta.value = '' // what ChatInput's clearInputState does on send
+    act(() => hook.options?.onText('fix the login bug now', true))
+
+    expect(ta.value).toBe('')
+    expect(hook.cancel).toHaveBeenCalledTimes(1)
+    expect(ta.readOnly).toBe(false)
+  })
+
+  it('stops dictation at once when Send is pressed while listening (#79)', () => {
+    const form = document.createElement('form')
+    form.addEventListener('submit', e => e.preventDefault())
+    form.appendChild(ta)
+    document.body.appendChild(form)
+    ta.value = ''
+    const { rerender } = render(<DictationButton inputRef={{ current: ta }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' }))
+    hook.state = 'recording'
+    rerender(<DictationButton inputRef={{ current: ta }} />)
+    act(() => hook.options?.onText('ship it', false))
+
+    fireEvent.submit(form)
+
+    expect(hook.cancel).toHaveBeenCalledTimes(1)
+    expect(ta.readOnly).toBe(false)
+    expect(ta.value).toBe('ship it') // the send itself reads the text
+    act(() => hook.options?.onText('ship it now', true))
+    expect(ta.value).toBe('ship it')
+    form.remove()
   })
 })

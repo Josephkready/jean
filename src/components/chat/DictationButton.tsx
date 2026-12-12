@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef } from 'react'
+import { memo, useCallback, useEffect, useRef } from 'react'
 import { Loader2, Mic, Square } from '@/components/icons/reicon'
 import { toast } from 'sonner'
 import { composeDictation } from '@/lib/dictation'
@@ -40,18 +40,38 @@ export const DictationButton = memo(function DictationButton({
   // The text around the cursor when dictation started; dictated text goes
   // between the two.
   const baseRef = useRef<{ before: string; after: string } | null>(null)
+  // What the input held after this button's last write. If it holds anything
+  // else, something outside dictation changed it (a send cleared it).
+  const lastWrittenRef = useRef<string | null>(null)
+  const cancelRef = useRef<() => void>(() => undefined)
+
+  /** Stop listening and never write again: the message was sent (#79). */
+  const abandon = useCallback(() => {
+    baseRef.current = null
+    lastWrittenRef.current = null
+    if (inputRef.current) inputRef.current.readOnly = false
+    cancelRef.current()
+  }, [inputRef])
 
   const handleText = useCallback(
     (text: string, done: boolean) => {
       const el = inputRef.current
       const base = baseRef.current
       if (!el || !base) return
+      if (lastWrittenRef.current !== null && el.value !== lastWrittenRef.current) {
+        // Sent (or otherwise changed) while listening: writing now would put
+        // the sent message back into the empty input (#79).
+        abandon()
+        return
+      }
       const { value, caret } = composeDictation(base.before, text, base.after)
       setTextareaValue(el, value)
+      lastWrittenRef.current = el.value
       el.setSelectionRange(caret, caret)
       el.scrollTop = el.scrollHeight
       if (done) {
         baseRef.current = null
+        lastWrittenRef.current = null
         el.readOnly = false
         el.focus()
       }
@@ -62,22 +82,38 @@ export const DictationButton = memo(function DictationButton({
   const handleError = useCallback(
     (message: string) => {
       baseRef.current = null
+      lastWrittenRef.current = null
       if (inputRef.current) inputRef.current.readOnly = false
       toast.error(`Dictation failed: ${message}`)
     },
     [inputRef]
   )
 
-  const { state, start, stop } = useDictation({
+  const { state, start, stop, cancel } = useDictation({
     onText: handleText,
     onError: handleError,
   })
+  useEffect(() => {
+    cancelRef.current = cancel
+  }, [cancel])
+
+  // Pressing Send while listening sends what is in the input and stops
+  // dictation at once. (Enter sends without a form submit event; the check in
+  // handleText catches that case on the next update.)
+  useEffect(() => {
+    if (state === 'idle') return
+    const form = inputRef.current?.form
+    if (!form) return
+    form.addEventListener('submit', abandon)
+    return () => form.removeEventListener('submit', abandon)
+  }, [abandon, inputRef, state])
 
   const handleClick = useCallback(() => {
     if (state === 'recording' || state === 'starting') {
       if (state === 'starting') {
         // Cancelled before any audio was sent: nothing will be written.
         baseRef.current = null
+        lastWrittenRef.current = null
         if (inputRef.current) inputRef.current.readOnly = false
       }
       stop()
@@ -92,6 +128,7 @@ export const DictationButton = memo(function DictationButton({
       before: el.value.slice(0, startPos),
       after: el.value.slice(endPos),
     }
+    lastWrittenRef.current = el.value
     // Typing while the text streams in would be overwritten by the next
     // update, so the input is read-only until dictation ends.
     el.readOnly = true

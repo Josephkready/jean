@@ -216,8 +216,14 @@ export function useDictation({ onText, onError }: UseDictationOptions) {
     )
   }, [cleanup, fail, setPhase, stopAudio])
 
+  /** End dictation now without waiting for or reporting any more text (the
+   * message was sent while listening; #79). */
+  const cancel = useCallback(() => {
+    if (stateRef.current !== 'idle') cleanup()
+  }, [cleanup])
+
   // Release the mic if the chat input unmounts mid-dictation.
   useEffect(() => cleanup, [cleanup])
 
-  return { state, start, stop }
+  return { state, start, stop, cancel }
 }
