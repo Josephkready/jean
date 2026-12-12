@@ -15,6 +15,9 @@ interface UseDictationOptions {
   onError: (message: string) => void
 }
 
+/** Read the phase through a ref without TypeScript narrowing it to the value seen earlier. */
+const phaseOf = (ref: { current: DictationState }): DictationState => ref.current
+
 /** How long to wait for the final text after Stop before giving up. */
 const FINAL_TIMEOUT_MS = 15_000
 
@@ -41,6 +44,8 @@ export function useDictation({ onText, onError }: UseDictationOptions) {
   const processorRef = useRef<ScriptProcessorNode | null>(null)
   const queueRef = useRef<ArrayBuffer[]>([])
   const finalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  /** Bumped by every start and cleanup; a start() with a stale generation is abandoned. */
+  const genRef = useRef(0)
 
   const setPhase = useCallback((next: DictationState) => {
     stateRef.current = next
@@ -58,6 +63,7 @@ export function useDictation({ onText, onError }: UseDictationOptions) {
   }, [])
 
   const cleanup = useCallback(() => {
+    genRef.current++
     stopAudio()
     if (finalTimerRef.current) clearTimeout(finalTimerRef.current)
     finalTimerRef.current = null
@@ -89,6 +95,7 @@ export function useDictation({ onText, onError }: UseDictationOptions) {
 
   const start = useCallback(async () => {
     if (stateRef.current !== 'idle') return
+    const gen = ++genRef.current
     if (!navigator.mediaDevices?.getUserMedia) {
       callbacks.current.onError(
         'This browser does not give Jean the microphone. Web access needs HTTPS.'
@@ -119,6 +126,8 @@ export function useDictation({ onText, onError }: UseDictationOptions) {
         },
       })
     } catch (err) {
+      // A stale attempt must not tear down a newer dictation.
+      if (genRef.current !== gen) return
       fail(
         err instanceof DOMException && err.name === 'NotAllowedError'
           ? 'Microphone permission was denied.'
@@ -126,7 +135,7 @@ export function useDictation({ onText, onError }: UseDictationOptions) {
       )
       return
     }
-    if ((stateRef.current as DictationState) !== 'starting') {
+    if (genRef.current !== gen) {
       // Stopped or unmounted while the permission prompt was open.
       stream.getTracks().forEach(track => track.stop())
       return
@@ -144,6 +153,12 @@ export function useDictation({ onText, onError }: UseDictationOptions) {
       source = ctx.createMediaStreamSource(stream)
     }
     if (ctx.state === 'suspended') await ctx.resume().catch(() => undefined)
+    // stop() may have run during resume; its cleanup already closed the context and mic.
+    if (genRef.current !== gen) return
+    if (phaseOf(stateRef) !== 'starting') {
+      // Stopped while the audio context was resuming; stop() already cleaned up.
+      return
+    }
 
     const downsampler =
       ctx.sampleRate === DICTATION_SAMPLE_RATE ? null : new Downsampler(ctx.sampleRate)

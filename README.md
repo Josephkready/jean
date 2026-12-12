@@ -49,6 +49,7 @@ For more information, take a look at [jean.build](https://jean.build).
 - **Opinionated Plugins** - One-click RTK (cuts tool-output tokens 60-90%) and Caveman (terse Claude replies)
 - **Local + Remote** - Add any number of `jean-server` instances to the desktop app (or install one over SSH); their projects appear next to your local ones and every action runs on the server that owns the project
 - **Web Access** - Every Jean instance (desktop or headless server) can serve the full UI over HTTP/WebSocket with token auth, including on phones
+- **Dictation (mic button)** - A mic button next to Send (also in the mobile, pill and zen composers) streams microphone audio to apl-speech (audio-processing-library) at `127.0.0.1:8853` and writes partial and final text into the chat input. apl-speech must be running on the Jean host; without it the button shows an error toast. The desktop app connects to apl-speech directly, so it works only when apl-speech runs on the same host. Web access (including phones) goes through jean-server's authenticated `GET /api/dictation` relay, which forwards only the `prompt` parameter and never the access token
 - **Customization** - Themes (light/dark/system, plus imported [custom colour themes](docs/custom-themes.md)), custom fonts, configurable keybindings, mobile swipe gestures
 
 ## Installation
