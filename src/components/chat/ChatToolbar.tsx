@@ -35,6 +35,7 @@ import { DesktopToolbarControls } from '@/components/chat/toolbar/DesktopToolbar
 import { DockBurgerButton } from '@/components/chat/toolbar/DockBurgerButton'
 import { ExecutionModeDropdown } from '@/components/chat/toolbar/ExecutionModeDropdown'
 import { SendCancelButton } from '@/components/chat/toolbar/SendCancelButton'
+import { DictationButton } from '@/components/chat/DictationButton'
 import { ContextViewerDialog } from '@/components/chat/toolbar/ContextViewerDialog'
 import { RevertLastCommitDialog } from '@/components/shared/RevertLastCommitDialog'
 import {
@@ -136,6 +137,7 @@ export const ChatToolbar = memo(function ChatToolbar({
   onEffortLevelChange,
   onSetExecutionMode,
   onAttach,
+  inputRef,
   onCancel,
   willSteer,
   actionWithModifier,
@@ -660,7 +662,8 @@ export const ChatToolbar = memo(function ChatToolbar({
             />
           </div>
 
-          <div className="ml-auto shrink-0 py-1 pl-2">
+          <div className="ml-auto flex shrink-0 items-center gap-1 py-1 pl-2">
+            {inputRef && <DictationButton inputRef={inputRef} />}
             <SendCancelButton
               isSending={isSending}
               canSend={canSend}

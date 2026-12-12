@@ -1232,3 +1232,14 @@ headers. The result panel omits OAuth sign-in buttons for explicit credentials.
 Credential inputs clear after all selected writes succeed; partial failures keep
 them available for retry. OAuth-only servers still need browser authorization.
 See the [MCP authorization specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization).
+
+## Live dictation (chat mic button)
+
+The mic button next to Send (`src/components/chat/DictationButton.tsx`) turns speech into text in the chat input while the user talks. Speech-to-text runs on the Jean host's GPU in **apl-speech** (audio-processing-library), on its live socket `WS 127.0.0.1:8853/v1/audio/stream`. The address is hard-coded; there are no settings.
+
+- **Capture** (`src/components/chat/hooks/useDictation.ts`): `getUserMedia` → `AudioContext` at 16 kHz (or the default rate plus `Downsampler` where the engine refuses 16 kHz, e.g. Firefox) → `ScriptProcessorNode` → 16-bit PCM binary frames. The `AudioContext` is created before the first `await` because iOS only starts audio from a user gesture.
+- **Transport** (`src/lib/dictation.ts` → `dictationSocketUrl`): the local desktop app connects to apl-speech directly. Web access (the phone) connects to jean-server's `GET /api/dictation`, which sits behind the normal web-access auth and relays frames both ways to apl-speech (`jean-core/src/http_server/dictation.rs`). Only the `prompt` query parameter is forwarded upstream, never the access token.
+- **Protocol** (owned by apl, `apl/speech/live_stt.py`): binary PCM up; `{"type":"stop"}` up when the user stops; `partial` frames (`committed` + still-changing `partial` words) about twice a second, then one `final` frame, or an `error` frame. `?prompt=` carries vocabulary hints (`DICTATION_HINTS`); without "Jean" in it whisper writes "Gene".
+- **Input** : the button writes `text-before-cursor + dictation + text-after-cursor` through the textarea's native value setter and an `input` event, so `ChatInput`'s normal `onChange` keeps its value ref, the saved draft, the Send state and auto-resize in step. The textarea is read-only while dictation runs, because each update replaces the dictated part.
+- **Failure**: an unreachable apl-speech, a denied mic or a server `error` frame ends dictation with an error toast; the text already in the input is kept.
+- **Tests**: `src/lib/dictation.test.ts` (pure helpers), `useDictation.test.ts` (fake socket and audio), the relay's Rust tests (fake upstream, plus an ignored live test: `cargo test -p jean-core dictation -- --ignored`).

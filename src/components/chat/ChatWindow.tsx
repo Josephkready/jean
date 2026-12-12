@@ -163,6 +163,7 @@ import { TextFilePreview } from './TextFilePreview'
 import { SkillBadge } from './SkillBadge'
 import { FilePreview } from './FilePreview'
 import { ChatInput } from './ChatInput'
+import { DictationButton } from './DictationButton'
 import { useAgentMentionCandidates } from './hooks/useAgentMentionCandidates'
 import { LOCAL_SERVER_ID } from '@/types/server-resource'
 import { SessionDebugPanel } from './SessionDebugPanel'
@@ -3651,6 +3652,12 @@ const ChatWindowContent = memo(function ChatWindowContent({
                                   </div>
 
                                   {/* Bottom toolbar */}
+                                  {(pillComposer || zenMode) && (
+                                    <DictationButton
+                                      inputRef={inputRef}
+                                      className={zenMode ? 'mr-1' : undefined}
+                                    />
+                                  )}
                                   {pillComposer ? (
                                     isSending && !hasInputValue ? (
                                       <button
@@ -3835,6 +3842,7 @@ const ChatWindowContent = memo(function ChatWindowContent({
                                           handleToolbarSetExecutionMode
                                         }
                                         onAttach={handleToolbarAttach}
+                                        inputRef={inputRef}
                                         onCancel={handleCancel}
                                         willSteer={willSteer}
                                         actionWithModifier={steerModifierActive}

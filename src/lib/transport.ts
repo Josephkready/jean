@@ -84,6 +84,17 @@ function backendUrl(path: string): string {
   return new URL(path.replace(/^\/+/, ''), base).toString()
 }
 
+/** WebSocket URL for a backend route (`ws:`/`wss:` to match the page), with
+ * the access token when this client has one. Same-origin web access also
+ * sends its session cookie on the upgrade. */
+export function backendWebSocketUrl(path: string): string {
+  const url = new URL(backendUrl(path))
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  const token = getWebBackendToken()
+  if (token) url.searchParams.set('token', token)
+  return url.toString()
+}
+
 function fetchBackend(url: string): Promise<Response> {
   if (!getActiveRemoteConnection()) return fetch(url)
 
