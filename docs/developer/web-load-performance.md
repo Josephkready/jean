@@ -56,10 +56,11 @@ Median of 5 runs, 180 ms RTT, 20 Mbit/s, 2× CPU, against a copy of real data.
 | cold: open → can send | 3.2 s | 3.1 s |
 | eager JS on first load | 2.07 MB | 1.41 MB |
 
-The reconnect still shows the full-screen "Reconnecting to Jean..." screen
-while the socket is down; it now lasts until the socket is back instead of
-until a reload finishes. Replacing it with a small delayed pill is a separate
-UI change.
+While the socket is down, web access keeps the last data on screen under a
+small "Reconnecting…" pill (`ReconnectingPill`) that appears only after 1.5 s,
+so most resumes show nothing. A view chunk that is still loading shows an
+in-area spinner (`ViewLoading` in `MainWindowContent`), not the full-screen
+`JeanLoadingScreen`, which is now used only before the first data arrives.
 
 ## What keeps it fast
 
