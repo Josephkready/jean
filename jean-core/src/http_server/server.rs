@@ -270,6 +270,10 @@ pub async fn start_server(
 
     let protected = Router::new()
         .route("/ws", get(ws_handler))
+        .route(
+            "/api/dictation",
+            get(super::dictation::dictation_ws_handler),
+        )
         .route("/api/commit-jobs", post(start_commit_job_handler))
         .route(
             "/api/pasted-files",

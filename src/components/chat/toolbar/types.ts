@@ -10,6 +10,7 @@ import type {
   ExecutionMode,
   Backend,
 } from '@/types/chat'
+import type { RefObject } from 'react'
 import type { McpServerInfo } from '@/types/chat'
 import type { PrDisplayStatus, CheckStatus } from '@/types/pr-status'
 import type { DiffRequest } from '@/types/git-diff'
@@ -117,6 +118,8 @@ export interface ChatToolbarProps {
   onEffortLevelChange: (level: EffortLevel) => void
   onSetExecutionMode: (mode: ExecutionMode) => void
   onAttach: () => void
+  /** The chat textarea; when set, the toolbar shows the dictation mic button. */
+  inputRef?: RefObject<HTMLTextAreaElement | null>
   onCancel: () => void
   /** When true while sending, the secondary submit button steers instead of queues. */
   willSteer?: boolean
