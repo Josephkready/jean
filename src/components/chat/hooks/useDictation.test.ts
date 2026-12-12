@@ -149,6 +149,23 @@ describe('useDictation', () => {
     expect(result.current.state).toBe('idle')
   })
 
+  it('cancel ends a live dictation silently, without sending stop (#79)', async () => {
+    const onText = vi.fn()
+    const onError = vi.fn()
+    const { result } = renderHook(() => useDictation({ onText, onError }))
+    await act(() => result.current.start())
+    const ws = socket()
+    act(() => ws.open())
+    act(() => result.current.cancel())
+    expect(result.current.state).toBe('idle')
+    expect(track.stop).toHaveBeenCalled()
+    expect(ws.readyState).toBe(FakeSocket.CLOSED)
+    expect(ws.sent).not.toContain('{"type":"stop"}')
+    act(() => ws.receive({ type: 'final', text: 'late' }))
+    expect(onText).not.toHaveBeenCalled()
+    expect(onError).not.toHaveBeenCalled()
+  })
+
   it('gives up if the final text never arrives', async () => {
     vi.useFakeTimers()
     const onError = vi.fn()
