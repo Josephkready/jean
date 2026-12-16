@@ -95,14 +95,17 @@ export function backendWebSocketUrl(path: string): string {
   return url.toString()
 }
 
-function fetchBackend(url: string): Promise<Response> {
-  if (!getActiveRemoteConnection()) return fetch(url)
-
+function fetchWithTimeout(url: string): Promise<Response> {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 12_000)
   return fetch(url, { signal: controller.signal }).finally(() =>
     clearTimeout(timeout)
   )
+}
+
+function fetchBackend(url: string): Promise<Response> {
+  if (!getActiveRemoteConnection()) return fetch(url)
+  return fetchWithTimeout(url)
 }
 
 // ---------------------------------------------------------------------------
@@ -868,7 +871,7 @@ export class WsTransport {
   /** Events received while the app resyncs after a reconnect. */
   private heldEvents: WsMessage[] | null = null
   private openedAt = 0
-  private authAbort: AbortController | null = null
+  private authAborts = new Set<AbortController>()
   private serverBuildId: string | null = null
   private serverBootId: string | null = null
   // Buffer for events that arrive before listeners are registered.
@@ -1189,6 +1192,9 @@ export class WsTransport {
         "Enter the access token from Jean's Web Access settings.",
         'signed-out'
       )
+      console.warn(
+        '[WsTransport] Reconnect refused by sign-in probe, closing socket'
+      )
       // The refused socket may already have scheduled a retry.
       if (this.connectRetryTimer) clearTimeout(this.connectRetryTimer)
       this.connectRetryTimer = null
@@ -1207,7 +1213,8 @@ export class WsTransport {
     base.searchParams.set('token', token)
     const url = base.toString()
 
-    this.ws = new WebSocket(url)
+    const socket = new WebSocket(url)
+    this.ws = socket
     this.clearConnectWatchdog()
     this.connectWatchdog = setTimeout(() => {
       if (this.ws?.readyState === WebSocket.CONNECTING) {
@@ -1284,6 +1291,8 @@ export class WsTransport {
     }
 
     this.ws.onclose = () => {
+      // A replaced socket closing late must not reset the live socket's state.
+      if (this.ws !== socket) return
       const wasConnected = this._connected
 
       if (wasConnected) this.notifyDisconnected()
@@ -1711,8 +1720,9 @@ export class WsTransport {
     // A reconnect's sign-in probe may hang on the old network path. Its abort
     // schedules the next attempt with the first, short delay. The first
     // connection keeps its probe: `pageshow` fires during every page load.
-    if (this._hasConnectedOnce && this.authAbort) this.authAbort.abort()
-    else this.connect()
+    if (this._hasConnectedOnce && this.authAborts.size > 0) {
+      for (const controller of this.authAborts) controller.abort()
+    } else this.connect()
   }
 
   /** A Wi-Fi to cellular switch kills the socket without a close event and
@@ -1771,7 +1781,14 @@ export class WsTransport {
     await sleep(WsTransport.SILENT_SOCKET_CHECK_AFTER)
     if (!isSilent()) return
     try {
-      const res = await this.fetchBackend(this.backendUrl('healthz'))
+      const controller = new AbortController()
+      const timeout = setTimeout(
+        () => controller.abort(),
+        WsTransport.WAKE_CHECK_TIMEOUT
+      )
+      const res = await fetch(this.backendUrl('healthz'), {
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timeout))
       if (!res.ok) return
     } catch {
       return // Server unreachable; the wake check timeout handles this.
@@ -1826,7 +1843,8 @@ export class WsTransport {
         this.handleNetworkChange
       )
     }
-    this.authAbort?.abort()
+    for (const controller of this.authAborts) controller.abort()
+    this.authAborts.clear()
     this.heldEvents = null
     this._recoveryHandlers.clear()
     const socket = this.ws
@@ -1858,24 +1876,20 @@ export class WsTransport {
   private fetchAuth(url: string): Promise<Response> {
     if (!this.isWebAccess) return this.fetchBackend(url)
     const controller = new AbortController()
-    this.authAbort = controller
+    this.authAborts.add(controller)
     const timeout = setTimeout(
       () => controller.abort(),
       WsTransport.AUTH_TIMEOUT
     )
     return fetch(url, { signal: controller.signal }).finally(() => {
       clearTimeout(timeout)
-      if (this.authAbort === controller) this.authAbort = null
+      this.authAborts.delete(controller)
     })
   }
 
   private fetchBackend(url: string): Promise<Response> {
     if (!this.config) return fetchBackend(url)
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 12_000)
-    return fetch(url, { signal: controller.signal }).finally(() =>
-      clearTimeout(timeout)
-    )
+    return fetchWithTimeout(url)
   }
 }
 

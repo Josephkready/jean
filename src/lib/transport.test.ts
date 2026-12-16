@@ -1019,7 +1019,10 @@ describe('transport bootstrap', () => {
 
     window.dispatchEvent(new Event('pageshow'))
     await vi.advanceTimersByTimeAsync(1_000)
-    expect(fetch).toHaveBeenLastCalledWith(expect.stringMatching(/\/healthz$/))
+    expect(fetch).toHaveBeenLastCalledWith(
+      expect.stringMatching(/\/healthz$/),
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
     expect(ws.close).not.toHaveBeenCalled()
 
     await vi.advanceTimersByTimeAsync(500)
@@ -1087,6 +1090,48 @@ describe('transport bootstrap', () => {
     // The reconnect socket does not wait for the hanging probe (#81).
     await vi.advanceTimersByTimeAsync(250)
     expect(MockWebSocket.instances).toHaveLength(2)
+    expect(transport.isTransportConnected()).toBe(true)
+  })
+
+  it('aborts a reconnect sign-in probe that hangs when the page wakes, and reconnects at once', async () => {
+    vi.useFakeTimers()
+    Object.defineProperty(document, 'hidden', {
+      configurable: true,
+      value: false,
+    })
+    const transport = await loadTransportModule()
+    transport.connectTransport()
+    await flushAsync()
+    expect(MockWebSocket.instances).toHaveLength(1)
+
+    const aborts: boolean[] = []
+    vi.mocked(fetch).mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          aborts.push(false)
+          const index = aborts.length - 1
+          init?.signal?.addEventListener('abort', () => {
+            aborts[index] = true
+            reject(new DOMException('aborted', 'AbortError'))
+          })
+        })
+    )
+    // The socket drops and the next attempt cannot open; its probe hangs.
+    MockWebSocket.offline = true
+    getWs(0).close()
+    await vi.advanceTimersByTimeAsync(250)
+    expect(MockWebSocket.instances).toHaveLength(2)
+    expect(aborts).toEqual([false])
+    expect(transport.isTransportConnected()).toBe(false)
+
+    // Back online: the wake aborts the hanging probe and retries at once,
+    // without waiting for the 5s AUTH_TIMEOUT.
+    MockWebSocket.offline = false
+    window.dispatchEvent(new Event('pageshow'))
+    await vi.advanceTimersByTimeAsync(0)
+    await flushAsync()
+    expect(aborts[0]).toBe(true)
+    expect(MockWebSocket.instances).toHaveLength(3)
     expect(transport.isTransportConnected()).toBe(true)
   })
 

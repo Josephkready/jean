@@ -5,7 +5,12 @@ import type * as Environment from '@/lib/environment'
 import type * as Transport from '@/lib/transport'
 import { RECONNECTING_PILL_DELAY_MS } from '@/components/layout/ReconnectingPill'
 import { resyncAfterReconnect } from '@/services/reconnect-resync'
+import { dismissTransientUi } from '@/lib/dismiss-transient-ui'
 import App from './App'
+
+vi.mock('@/lib/dismiss-transient-ui', () => ({
+  dismissTransientUi: vi.fn(),
+}))
 
 interface Handlers {
   disconnected: () => void
@@ -16,6 +21,7 @@ const h = vi.hoisted(() => ({
   handlers: null as unknown,
   connected: true,
   preloaded: true,
+  native: false,
 }))
 
 vi.mock('@/lib/build-info', () => ({
@@ -25,7 +31,7 @@ vi.mock('@/lib/build-info', () => ({
 
 vi.mock('@/lib/environment', async importOriginal => ({
   ...(await importOriginal<typeof Environment>()),
-  isNativeApp: () => false,
+  isNativeApp: () => h.native,
 }))
 
 vi.mock('@/services/reconnect-resync', () => ({
@@ -73,6 +79,7 @@ describe('App web reconnect pill', () => {
     h.handlers = null
     h.connected = true
     h.preloaded = true
+    h.native = false
   })
   afterEach(() => {
     vi.useRealTimers()
@@ -155,6 +162,21 @@ describe('App web reconnect pill', () => {
       await handlers().reconnected()
     })
     expect(screen.getByTestId('reconnecting-pill')).toBeInTheDocument()
+  })
+
+  it('native clients dismiss overlays on disconnect instead of showing the pill', async () => {
+    h.native = true
+    vi.mocked(dismissTransientUi).mockClear()
+    render(<App />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    act(() => handlers().disconnected())
+    act(() => {
+      vi.advanceTimersByTime(RECONNECTING_PILL_DELAY_MS)
+    })
+    expect(dismissTransientUi).toHaveBeenCalled()
+    expect(screen.queryByTestId('reconnecting-pill')).toBeNull()
   })
 
   it('shows the full loading screen only when there is no preloaded data', async () => {
