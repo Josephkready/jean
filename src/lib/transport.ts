@@ -95,14 +95,17 @@ export function backendWebSocketUrl(path: string): string {
   return url.toString()
 }
 
-function fetchBackend(url: string): Promise<Response> {
-  if (!getActiveRemoteConnection()) return fetch(url)
-
+function fetchWithTimeout(url: string): Promise<Response> {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 12_000)
   return fetch(url, { signal: controller.signal }).finally(() =>
     clearTimeout(timeout)
   )
+}
+
+function fetchBackend(url: string): Promise<Response> {
+  if (!getActiveRemoteConnection()) return fetch(url)
+  return fetchWithTimeout(url)
 }
 
 // ---------------------------------------------------------------------------
@@ -862,11 +865,13 @@ export class WsTransport {
   private networkType = getNetworkInformation()?.type
   private static readonly WAKE_CHECK_DEBOUNCE_MS = 1_000
   private lastWakeCheckAt = 0
+  /** When the page was last hidden; 0 once a wake has handled it. */
+  private hiddenAt = 0
   private queue: { id: string; data: string }[] = []
   /** Events received while the app resyncs after a reconnect. */
   private heldEvents: WsMessage[] | null = null
   private openedAt = 0
-  private authAbort: AbortController | null = null
+  private authAborts = new Set<AbortController>()
   private serverBuildId: string | null = null
   private serverBootId: string | null = null
   // Buffer for events that arrive before listeners are registered.
@@ -1085,6 +1090,16 @@ export class WsTransport {
       : authBaseUrl
     const remote = this.config ? true : getActiveRemoteConnection()
 
+    // A browser that was already signed in reconnects with its session
+    // cookie: open the socket at once and check sign-in and build alongside
+    // it, instead of one round trip after the other (issue #81).
+    if (this.isWebAccess && this._hasConnectedOnce && !token && !remote) {
+      this.setAuthError(null)
+      this.connectWs('')
+      void this.probeAlongsideSocket(authUrl, this.ws)
+      return
+    }
+
     try {
       const res = await this.fetchAuth(authUrl)
       // The server answered: the token is now either in the session cookie or
@@ -1111,19 +1126,9 @@ export class WsTransport {
         }
       }
 
-      if (this.isWebAccess) {
-        let buildId: string | null = null
-        try {
-          const body = (await res.json()) as { webBuildId?: string | null }
-          buildId = body.webBuildId || null
-        } catch {
-          // Non-JSON auth body: no build to compare.
-        }
-        if (buildId && this.serverBuildId && buildId !== this.serverBuildId) {
-          this.requireReload('Server serves a new web build')
-          return
-        }
-        this.serverBuildId ??= buildId
+      if (this.isWebAccess && (await this.servesNewWebBuild(res))) {
+        this.requireReload('Server serves a new web build')
+        return
       }
     } catch {
       if (remote && !this.config) {
@@ -1145,13 +1150,71 @@ export class WsTransport {
     this.connectWs(token)
   }
 
+  /** Remember the server's web build; true when it changed since the first
+   *  connection, so this page runs old client code. */
+  private async servesNewWebBuild(res: Response): Promise<boolean> {
+    let buildId: string | null = null
+    try {
+      const body = (await res.json()) as { webBuildId?: string | null }
+      buildId = body.webBuildId || null
+    } catch {
+      // Non-JSON auth body: no build to compare.
+    }
+    if (buildId && this.serverBuildId && buildId !== this.serverBuildId) {
+      return true
+    }
+    this.serverBuildId ??= buildId
+    return false
+  }
+
+  /** Web Access reconnect: the sign-in probe runs while `socket` opens. A
+   *  refused cookie or a new web build still stops the socket. Not awaited,
+   *  so a retry is never blocked by a slow probe. */
+  private async probeAlongsideSocket(
+    authUrl: string,
+    socket: WebSocket | null
+  ): Promise<void> {
+    let res: Response
+    try {
+      res = await this.fetchAuth(authUrl)
+    } catch {
+      // The socket shows whether the server is reachable: it opens, or its
+      // close schedules the next attempt. A wake aborts the probe after it
+      // cleared that attempt, so start one here.
+      if (!this.ws && !this.connectRetryTimer) this.connect()
+      return
+    }
+    const closeSocket = () => {
+      if (socket && this.ws === socket) socket.close()
+    }
+    if (!res.ok) {
+      this.setAuthError(
+        "Enter the access token from Jean's Web Access settings.",
+        'signed-out'
+      )
+      console.warn(
+        '[WsTransport] Reconnect refused by sign-in probe, closing socket'
+      )
+      // The refused socket may already have scheduled a retry.
+      if (this.connectRetryTimer) clearTimeout(this.connectRetryTimer)
+      this.connectRetryTimer = null
+      closeSocket()
+      return
+    }
+    if (await this.servesNewWebBuild(res)) {
+      this.requireReload('Server serves a new web build')
+      closeSocket()
+    }
+  }
+
   private connectWs(token: string): void {
     const base = new URL(this.backendUrl('ws'))
     base.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:'
     base.searchParams.set('token', token)
     const url = base.toString()
 
-    this.ws = new WebSocket(url)
+    const socket = new WebSocket(url)
+    this.ws = socket
     this.clearConnectWatchdog()
     this.connectWatchdog = setTimeout(() => {
       if (this.ws?.readyState === WebSocket.CONNECTING) {
@@ -1228,6 +1291,8 @@ export class WsTransport {
     }
 
     this.ws.onclose = () => {
+      // A replaced socket closing late must not reset the live socket's state.
+      if (this.ws !== socket) return
       const wasConnected = this._connected
 
       if (wasConnected) this.notifyDisconnected()
@@ -1253,15 +1318,20 @@ export class WsTransport {
       // Reject all pending command promises immediately — the server
       // response will never arrive on this socket. Prevents waiting
       // the full timeout (up to 10 min for long-running commands).
-      for (const [, pending] of this.pending.entries()) {
-        clearTimeout(pending.timeout)
-        pending.reject(new Error('WebSocket disconnected'))
-      }
-      this.pending.clear()
+      // A socket that never opened sent nothing: commands queued during the
+      // gap keep waiting for the next attempt (a reconnect tries the socket
+      // before it knows the server is reachable, issue #81).
+      if (wasConnected) {
+        for (const [, pending] of this.pending.entries()) {
+          clearTimeout(pending.timeout)
+          pending.reject(new Error('WebSocket disconnected'))
+        }
+        this.pending.clear()
 
-      // Their callers were just rejected above. Drop the unsent messages so
-      // the next connection cannot run commands nobody waits for.
-      this.queue = []
+        // Their callers were just rejected above. Drop the unsent messages so
+        // the next connection cannot run commands nobody waits for.
+        this.queue = []
+      }
 
       if (this.manualReconnectPending) {
         this.manualReconnectPending = false
@@ -1310,6 +1380,9 @@ export class WsTransport {
    *  connection is dead; protocol ping/pong is not visible to browser JS. */
   private static readonly MISSED_HEARTBEATS_BEFORE_DEAD = 2
   private static readonly LIVENESS_CHECK_INTERVAL = 1_000
+  /** Lateness allowed for a heartbeat before a hidden page's socket counts
+   *  as frozen. */
+  private static readonly HEARTBEAT_SLACK = 1_000
   /** Abort a Web Access sign-in probe that hangs on a dead network path. */
   private static readonly AUTH_TIMEOUT = 5_000
   /** Longest the app's resync may hold events after a reconnect. */
@@ -1595,7 +1668,12 @@ export class WsTransport {
   private handleWake = (): void => {
     if (!this._connectEnabled) return
     // visibilitychange also fires on hide — only act when the page is visible.
-    if (typeof document !== 'undefined' && document.hidden) return
+    if (typeof document !== 'undefined' && document.hidden) {
+      this.hiddenAt = Date.now()
+      return
+    }
+    const hiddenAt = this.hiddenAt
+    this.hiddenAt = 0
 
     const state = this.ws?.readyState
     if (state === WebSocket.CONNECTING) return // connectWatchdog covers this
@@ -1604,7 +1682,16 @@ export class WsTransport {
       // Socket claims to be open. After a suspend it may be a zombie, but a
       // recent socket may simply have queued frames. Replace one already past
       // the liveness timeout immediately so iOS resume adds no extra delay.
-      if (Date.now() - this._lastInbound > this.inboundTimeout) {
+      // So is one that got no frame while the page was hidden for longer
+      // than a heartbeat: iOS froze the page and its socket (issue #81).
+      // Browsers that keep a hidden page running receive the heartbeats.
+      const frozen =
+        hiddenAt > 0 &&
+        this._lastInbound <= hiddenAt &&
+        Date.now() - hiddenAt >
+          this.inboundTimeout / WsTransport.MISSED_HEARTBEATS_BEFORE_DEAD +
+            WsTransport.HEARTBEAT_SLACK
+      if (frozen || Date.now() - this._lastInbound > this.inboundTimeout) {
         console.warn('[WsTransport] Stale socket after resume, reconnecting')
         try {
           this.ws?.close()
@@ -1615,7 +1702,8 @@ export class WsTransport {
       }
       if (!this.config && !isNativeApp()) {
         const now = Date.now()
-        if (now - this.lastWakeCheckAt < WsTransport.WAKE_CHECK_DEBOUNCE_MS) return
+        if (now - this.lastWakeCheckAt < WsTransport.WAKE_CHECK_DEBOUNCE_MS)
+          return
         this.lastWakeCheckAt = now
         this.checkConnectionAfterWake()
       }
@@ -1632,8 +1720,9 @@ export class WsTransport {
     // A reconnect's sign-in probe may hang on the old network path. Its abort
     // schedules the next attempt with the first, short delay. The first
     // connection keeps its probe: `pageshow` fires during every page load.
-    if (this._hasConnectedOnce && this.authAbort) this.authAbort.abort()
-    else this.connect()
+    if (this._hasConnectedOnce && this.authAborts.size > 0) {
+      for (const controller of this.authAborts) controller.abort()
+    } else this.connect()
   }
 
   /** A Wi-Fi to cellular switch kills the socket without a close event and
@@ -1692,7 +1781,14 @@ export class WsTransport {
     await sleep(WsTransport.SILENT_SOCKET_CHECK_AFTER)
     if (!isSilent()) return
     try {
-      const res = await this.fetchBackend(this.backendUrl('healthz'))
+      const controller = new AbortController()
+      const timeout = setTimeout(
+        () => controller.abort(),
+        WsTransport.WAKE_CHECK_TIMEOUT
+      )
+      const res = await fetch(this.backendUrl('healthz'), {
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timeout))
       if (!res.ok) return
     } catch {
       return // Server unreachable; the wake check timeout handles this.
@@ -1747,7 +1843,8 @@ export class WsTransport {
         this.handleNetworkChange
       )
     }
-    this.authAbort?.abort()
+    for (const controller of this.authAborts) controller.abort()
+    this.authAborts.clear()
     this.heldEvents = null
     this._recoveryHandlers.clear()
     const socket = this.ws
@@ -1779,24 +1876,20 @@ export class WsTransport {
   private fetchAuth(url: string): Promise<Response> {
     if (!this.isWebAccess) return this.fetchBackend(url)
     const controller = new AbortController()
-    this.authAbort = controller
+    this.authAborts.add(controller)
     const timeout = setTimeout(
       () => controller.abort(),
       WsTransport.AUTH_TIMEOUT
     )
     return fetch(url, { signal: controller.signal }).finally(() => {
       clearTimeout(timeout)
-      if (this.authAbort === controller) this.authAbort = null
+      this.authAborts.delete(controller)
     })
   }
 
   private fetchBackend(url: string): Promise<Response> {
     if (!this.config) return fetchBackend(url)
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 12_000)
-    return fetch(url, { signal: controller.signal }).finally(() =>
-      clearTimeout(timeout)
-    )
+    return fetchWithTimeout(url)
   }
 }
 

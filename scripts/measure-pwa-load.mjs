@@ -260,10 +260,22 @@ async function runResume(page, sockets) {
     if (Date.now() - back > TIMEOUT) throw new Error('timeout: resume')
     await page.waitForTimeout(20)
   }
+  const backToUsableMs = Date.now() - back
+  // The pill can outlive the socket while the page catches up (issue #81).
+  let pillAfterUsable = false
+  for (;;) {
+    const s = await sample()
+    if (!s.pill) break
+    pillAfterUsable = true
+    if (Date.now() - back > TIMEOUT) throw new Error('timeout: pill')
+    await page.waitForTimeout(20)
+  }
   page.off('load', onLoad)
   await page.unroute('**/api/**')
   return {
-    backToUsableMs: Date.now() - back,
+    backToUsableMs,
+    backToPillGoneMs: Date.now() - back,
+    pillAfterUsable,
     blockingOverlayMs: overlayMs,
     composerHiddenMs,
     pageReloaded: loads > 0,

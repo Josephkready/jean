@@ -4,7 +4,13 @@ import { render } from '@/test/test-utils'
 import type * as Environment from '@/lib/environment'
 import type * as Transport from '@/lib/transport'
 import { RECONNECTING_PILL_DELAY_MS } from '@/components/layout/ReconnectingPill'
+import { resyncAfterReconnect } from '@/services/reconnect-resync'
+import { dismissTransientUi } from '@/lib/dismiss-transient-ui'
 import App from './App'
+
+vi.mock('@/lib/dismiss-transient-ui', () => ({
+  dismissTransientUi: vi.fn(),
+}))
 
 interface Handlers {
   disconnected: () => void
@@ -15,6 +21,7 @@ const h = vi.hoisted(() => ({
   handlers: null as unknown,
   connected: true,
   preloaded: true,
+  native: false,
 }))
 
 vi.mock('@/lib/build-info', () => ({
@@ -24,7 +31,7 @@ vi.mock('@/lib/build-info', () => ({
 
 vi.mock('@/lib/environment', async importOriginal => ({
   ...(await importOriginal<typeof Environment>()),
-  isNativeApp: () => false,
+  isNativeApp: () => h.native,
 }))
 
 vi.mock('@/services/reconnect-resync', () => ({
@@ -72,6 +79,7 @@ describe('App web reconnect pill', () => {
     h.handlers = null
     h.connected = true
     h.preloaded = true
+    h.native = false
   })
   afterEach(() => {
     vi.useRealTimers()
@@ -104,6 +112,40 @@ describe('App web reconnect pill', () => {
     expect(screen.queryByTestId('reconnecting-pill')).toBeNull()
   })
 
+  // Issue #81: the pill covered the whole resync (run states, running turns)
+  // although commands work as soon as the socket is open.
+  it('clears the pill when the socket opens, before the resync finishes', async () => {
+    render(<App />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    act(() => handlers().disconnected())
+    act(() => {
+      vi.advanceTimersByTime(RECONNECTING_PILL_DELAY_MS)
+    })
+    expect(screen.getByTestId('reconnecting-pill')).toBeInTheDocument()
+
+    let finishResync: () => void = () => undefined
+    vi.mocked(resyncAfterReconnect).mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          finishResync = resolve
+        })
+    )
+    h.connected = true
+    let resynced: Promise<void> = Promise.resolve()
+    await act(async () => {
+      resynced = handlers().reconnected()
+      await Promise.resolve()
+    })
+    expect(screen.queryByTestId('reconnecting-pill')).toBeNull()
+
+    await act(async () => {
+      finishResync()
+      await resynced
+    })
+  })
+
   it('keeps the pill when the socket dropped again during the resync', async () => {
     render(<App />)
     await act(async () => {
@@ -120,6 +162,21 @@ describe('App web reconnect pill', () => {
       await handlers().reconnected()
     })
     expect(screen.getByTestId('reconnecting-pill')).toBeInTheDocument()
+  })
+
+  it('native clients dismiss overlays on disconnect instead of showing the pill', async () => {
+    h.native = true
+    vi.mocked(dismissTransientUi).mockClear()
+    render(<App />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    act(() => handlers().disconnected())
+    act(() => {
+      vi.advanceTimersByTime(RECONNECTING_PILL_DELAY_MS)
+    })
+    expect(dismissTransientUi).toHaveBeenCalled()
+    expect(screen.queryByTestId('reconnecting-pill')).toBeNull()
   })
 
   it('shows the full loading screen only when there is no preloaded data', async () => {

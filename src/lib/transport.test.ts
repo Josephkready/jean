@@ -11,6 +11,8 @@ class MockWebSocket {
   static CLOSING = 2
   static CLOSED = 3
   static instances: MockWebSocket[] = []
+  /** The server is unreachable: new sockets fail without opening. */
+  static offline = false
 
   readyState = MockWebSocket.CONNECTING
   onopen: ((event: Event) => void) | null = null
@@ -25,7 +27,13 @@ class MockWebSocket {
 
   constructor(public url: string) {
     MockWebSocket.instances.push(this)
+    const offline = MockWebSocket.offline
     queueMicrotask(() => {
+      if (offline) {
+        this.readyState = MockWebSocket.CLOSED
+        this.onclose?.(new Event('close'))
+        return
+      }
       this.readyState = MockWebSocket.OPEN
       this.onopen?.(new Event('open'))
     })
@@ -36,9 +44,23 @@ class MockWebSocket {
   }
 }
 
+/** Both the sign-in probe and new sockets fail, or both work again. */
+function setOffline(offline: boolean) {
+  MockWebSocket.offline = offline
+  if (offline) vi.mocked(fetch).mockRejectedValue(new TypeError('offline'))
+  else vi.mocked(fetch).mockResolvedValue({ ok: true } as Response)
+}
+
 /** Sign-in resolves over several promise hops before the socket opens. */
 async function flushAsync() {
   for (let hop = 0; hop < 12; hop++) await Promise.resolve()
+}
+
+function setHidden(hidden: boolean) {
+  Object.defineProperty(document, 'hidden', {
+    configurable: true,
+    value: hidden,
+  })
 }
 
 function getWs(index: number): MockWebSocket {
@@ -126,6 +148,7 @@ describe('transport bootstrap', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     MockWebSocket.instances = []
+    MockWebSocket.offline = false
     localStorage.clear()
     vi.stubGlobal('WebSocket', MockWebSocket)
     // Auth responses include the local package version so native remote
@@ -840,6 +863,61 @@ describe('transport bootstrap', () => {
     expect(ws.close).toHaveBeenCalledTimes(1)
   })
 
+  // Issue #81: iOS freezes a hidden PWA and its socket. A socket that got no
+  // frame while hidden longer than a heartbeat is dead; checking it first
+  // cost up to 1.5 s on every reopen.
+  it('replaces a socket frozen while the page was hidden past a heartbeat', async () => {
+    vi.useFakeTimers()
+    const transport = await loadTransportModule()
+    transport.connectTransport()
+    await flushAsync()
+    const ws = getWs(0)
+    ws.receive({ type: 'heartbeat', interval_ms: 5_000 })
+
+    setHidden(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    vi.setSystemTime(Date.now() + 6_500)
+    setHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+
+    expect(ws.close).toHaveBeenCalledTimes(1)
+    expect(ws.send).not.toHaveBeenCalled()
+  })
+
+  it('checks instead of replacing a socket after a short hide or with frames', async () => {
+    vi.useFakeTimers()
+    const transport = await loadTransportModule()
+    transport.connectTransport()
+    await flushAsync()
+    const ws = getWs(0)
+    ws.receive({ type: 'heartbeat', interval_ms: 5_000 })
+
+    // Short hide: within one heartbeat.
+    setHidden(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    vi.setSystemTime(Date.now() + 3_000)
+    setHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(ws.close).not.toHaveBeenCalled()
+    expect(
+      transport.getLegacyWsTransport().getCheckingConnectionSnapshot()
+    ).toBe(true)
+    const check = JSON.parse(ws.send.mock.calls[0]?.[0] ?? '')
+    ws.receive({ type: 'response', id: check.id, data: 'linux' })
+    await flushAsync()
+
+    // Long hide, but heartbeats kept arriving (a desktop background tab).
+    vi.setSystemTime(Date.now() + 2_000)
+    setHidden(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    vi.setSystemTime(Date.now() + 4_000)
+    ws.receive({ type: 'heartbeat', interval_ms: 5_000 })
+    vi.setSystemTime(Date.now() + 4_000)
+    setHidden(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(ws.close).not.toHaveBeenCalled()
+  })
+
   it('blocks the web view on wake until the socket answers a connection check', async () => {
     const transport = await loadTransportModule()
     const { result } = renderHook(() => transport.useWsConnectionChecking())
@@ -941,7 +1019,10 @@ describe('transport bootstrap', () => {
 
     window.dispatchEvent(new Event('pageshow'))
     await vi.advanceTimersByTimeAsync(1_000)
-    expect(fetch).toHaveBeenLastCalledWith(expect.stringMatching(/\/healthz$/))
+    expect(fetch).toHaveBeenLastCalledWith(
+      expect.stringMatching(/\/healthz$/),
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
     expect(ws.close).not.toHaveBeenCalled()
 
     await vi.advanceTimersByTimeAsync(500)
@@ -973,21 +1054,21 @@ describe('transport bootstrap', () => {
     transport.connectTransport()
     await flushAsync()
 
-    vi.mocked(fetch).mockRejectedValue(new TypeError('network changed'))
+    setOffline(true)
     getWs(0).close()
     // 250ms + 500ms + 1s + 2s of failed attempts: the next wait is 4s.
     await vi.advanceTimersByTimeAsync(3_750)
-    expect(MockWebSocket.instances).toHaveLength(1)
+    const attempts = MockWebSocket.instances.length
 
-    vi.mocked(fetch).mockResolvedValue({ ok: true } as Response)
+    setOffline(false)
     window.dispatchEvent(new Event('online'))
     await flushAsync()
 
-    expect(MockWebSocket.instances).toHaveLength(2)
+    expect(MockWebSocket.instances).toHaveLength(attempts + 1)
     expect(transport.isTransportConnected()).toBe(true)
   })
 
-  it('aborts a sign-in probe that hangs on the old network when the page wakes', async () => {
+  it('reconnects while a sign-in probe hangs on the old network', async () => {
     vi.useFakeTimers()
     Object.defineProperty(document, 'hidden', {
       configurable: true,
@@ -1006,13 +1087,52 @@ describe('transport bootstrap', () => {
         })
     )
     getWs(0).close()
+    // The reconnect socket does not wait for the hanging probe (#81).
     await vi.advanceTimersByTimeAsync(250)
+    expect(MockWebSocket.instances).toHaveLength(2)
+    expect(transport.isTransportConnected()).toBe(true)
+  })
+
+  it('aborts a reconnect sign-in probe that hangs when the page wakes, and reconnects at once', async () => {
+    vi.useFakeTimers()
+    Object.defineProperty(document, 'hidden', {
+      configurable: true,
+      value: false,
+    })
+    const transport = await loadTransportModule()
+    transport.connectTransport()
+    await flushAsync()
     expect(MockWebSocket.instances).toHaveLength(1)
 
-    window.dispatchEvent(new Event('online'))
+    const aborts: boolean[] = []
+    vi.mocked(fetch).mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          aborts.push(false)
+          const index = aborts.length - 1
+          init?.signal?.addEventListener('abort', () => {
+            aborts[index] = true
+            reject(new DOMException('aborted', 'AbortError'))
+          })
+        })
+    )
+    // The socket drops and the next attempt cannot open; its probe hangs.
+    MockWebSocket.offline = true
+    getWs(0).close()
     await vi.advanceTimersByTimeAsync(250)
-
     expect(MockWebSocket.instances).toHaveLength(2)
+    expect(aborts).toEqual([false])
+    expect(transport.isTransportConnected()).toBe(false)
+
+    // Back online: the wake aborts the hanging probe and retries at once,
+    // without waiting for the 5s AUTH_TIMEOUT.
+    MockWebSocket.offline = false
+    window.dispatchEvent(new Event('pageshow'))
+    await vi.advanceTimersByTimeAsync(0)
+    await flushAsync()
+    expect(aborts[0]).toBe(true)
+    expect(MockWebSocket.instances).toHaveLength(3)
+    expect(transport.isTransportConnected()).toBe(true)
   })
 
   it('keeps the first sign-in probe when pageshow fires during page load', async () => {
@@ -1138,14 +1258,12 @@ describe('transport bootstrap', () => {
     const transport = await loadTransportModule()
     transport.connectTransport()
     await flushAsync()
-    const fetchMock = vi.mocked(fetch)
-    fetchMock.mockClear()
-    fetchMock.mockRejectedValue(new TypeError('offline'))
+    setOffline(true)
 
     getWs(0).close()
     const attemptsAt = async (ms: number) => {
       await vi.advanceTimersByTimeAsync(ms)
-      return fetchMock.mock.calls.length
+      return MockWebSocket.instances.length - 1
     }
 
     expect(await attemptsAt(249)).toBe(0)
@@ -1164,20 +1282,18 @@ describe('transport bootstrap', () => {
     const transport = await loadTransportModule()
     transport.connectTransport()
     await flushAsync()
-    const fetchMock = vi.mocked(fetch)
-    fetchMock.mockClear()
-    fetchMock.mockRejectedValue(new TypeError('offline'))
+    setOffline(true)
 
     await vi.advanceTimersByTimeAsync(5_000)
     getWs(0).close()
     await vi.advanceTimersByTimeAsync(0)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(MockWebSocket.instances).toHaveLength(2)
 
     // The retry failed: back to the normal backoff.
     await vi.advanceTimersByTimeAsync(499)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(MockWebSocket.instances).toHaveLength(2)
     await vi.advanceTimersByTimeAsync(1)
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(MockWebSocket.instances).toHaveLength(3)
   })
 
   it('rejects commands pending at the drop and runs commands sent during the gap', async () => {
@@ -1208,25 +1324,52 @@ describe('transport bootstrap', () => {
     await expect(queued).resolves.toBe('linux')
   })
 
+  // Issue #81: reconnects now try the socket before the probe says the
+  // server is reachable, so a failed attempt must not drop queued commands.
+  it('keeps a command sent in the gap through failed reconnect attempts', async () => {
+    vi.useFakeTimers()
+    const transport = await loadTransportModule()
+    transport.connectTransport()
+    await flushAsync()
+
+    setOffline(true)
+    getWs(0).close()
+    const queued = transport.invoke<string>('get_server_platform')
+    await vi.advanceTimersByTimeAsync(1_000) // two failed attempts
+    expect(MockWebSocket.instances.length).toBeGreaterThan(2)
+
+    setOffline(false)
+    await vi.advanceTimersByTimeAsync(1_000)
+    const live = MockWebSocket.instances.at(-1)
+    const sent = live?.send.mock.calls.map(call => JSON.parse(call[0])) ?? []
+    expect(sent.map(message => message.command)).toEqual([
+      'get_server_platform',
+    ])
+    live?.receive({ type: 'response', id: sent[0].id, data: 'linux' })
+    await expect(queued).resolves.toBe('linux')
+  })
+
   it('does not send a queued command whose caller already timed out', async () => {
     vi.useFakeTimers()
     const transport = await loadTransportModule()
     transport.connectTransport()
     await flushAsync()
 
-    vi.mocked(fetch).mockRejectedValue(new TypeError('offline'))
+    setOffline(true)
     getWs(0).close()
     const queued = transport
       .invoke('create_session', { name: 'x' })
       .catch((error: Error) => error.message)
+    // Failed attempts in the gap keep the command queued until its timeout.
     await vi.advanceTimersByTimeAsync(60_000)
     expect(await queued).toBe("Command 'create_session' timed out after 60s")
 
-    vi.mocked(fetch).mockResolvedValue({ ok: true } as Response)
+    setOffline(false)
     await vi.advanceTimersByTimeAsync(5_000)
 
-    expect(MockWebSocket.instances).toHaveLength(2)
-    expect(getWs(1).send).not.toHaveBeenCalled()
+    const live = MockWebSocket.instances.at(-1)
+    expect(transport.isTransportConnected()).toBe(true)
+    expect(live?.send).not.toHaveBeenCalled()
   })
 
   it('holds events after a reconnect until the app has resynced', async () => {
@@ -1354,7 +1497,50 @@ describe('transport bootstrap', () => {
     await flushAsync()
 
     expect(reloadRequired).toHaveBeenCalledTimes(1)
+    // The reconnect socket opened alongside the probe (#81) and is closed.
+    expect(getWs(1).close).toHaveBeenCalled()
+  })
+
+  // Issue #81: the reconnect waited for the /api/auth round trip before it
+  // even created the socket.
+  it('opens the reconnect socket without waiting for the sign-in probe', async () => {
+    const transport = await loadTransportModule()
+    transport.connectTransport()
+    await flushAsync()
     expect(MockWebSocket.instances).toHaveLength(1)
+
+    let answerProbe: (res: Response) => void = () => undefined
+    vi.mocked(fetch).mockImplementation(
+      () =>
+        new Promise<Response>(resolve => {
+          answerProbe = resolve
+        })
+    )
+    getWs(0).close()
+    await new Promise(resolve => setTimeout(resolve, 300))
+    await flushAsync()
+
+    expect(MockWebSocket.instances).toHaveLength(2)
+    expect(transport.getLegacyWsTransport().connected).toBe(true)
+    answerProbe({ ok: true, json: async () => ({ ok: true }) } as Response)
+    await flushAsync()
+    expect(getWs(1).close).not.toHaveBeenCalled()
+  })
+
+  it('stops the reconnect socket and asks to sign in when the probe is refused', async () => {
+    const transport = await loadTransportModule()
+    transport.connectTransport()
+    await flushAsync()
+
+    vi.mocked(fetch).mockResolvedValue({ ok: false } as Response)
+    getWs(0).close()
+    await new Promise(resolve => setTimeout(resolve, 300))
+    await flushAsync()
+
+    expect(getWs(1).close).toHaveBeenCalled()
+    expect(transport.getLegacyWsTransport().authError).toMatch(/access token/)
+    await new Promise(resolve => setTimeout(resolve, 600))
+    expect(MockWebSocket.instances).toHaveLength(2)
   })
 
   it('reconnects a parallel remote adapter five seconds after disconnect', async () => {
