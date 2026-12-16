@@ -862,6 +862,8 @@ export class WsTransport {
   private networkType = getNetworkInformation()?.type
   private static readonly WAKE_CHECK_DEBOUNCE_MS = 1_000
   private lastWakeCheckAt = 0
+  /** When the page was last hidden; 0 once a wake has handled it. */
+  private hiddenAt = 0
   private queue: { id: string; data: string }[] = []
   /** Events received while the app resyncs after a reconnect. */
   private heldEvents: WsMessage[] | null = null
@@ -1085,6 +1087,16 @@ export class WsTransport {
       : authBaseUrl
     const remote = this.config ? true : getActiveRemoteConnection()
 
+    // A browser that was already signed in reconnects with its session
+    // cookie: open the socket at once and check sign-in and build alongside
+    // it, instead of one round trip after the other (issue #81).
+    if (this.isWebAccess && this._hasConnectedOnce && !token && !remote) {
+      this.setAuthError(null)
+      this.connectWs('')
+      void this.probeAlongsideSocket(authUrl, this.ws)
+      return
+    }
+
     try {
       const res = await this.fetchAuth(authUrl)
       // The server answered: the token is now either in the session cookie or
@@ -1111,19 +1123,9 @@ export class WsTransport {
         }
       }
 
-      if (this.isWebAccess) {
-        let buildId: string | null = null
-        try {
-          const body = (await res.json()) as { webBuildId?: string | null }
-          buildId = body.webBuildId || null
-        } catch {
-          // Non-JSON auth body: no build to compare.
-        }
-        if (buildId && this.serverBuildId && buildId !== this.serverBuildId) {
-          this.requireReload('Server serves a new web build')
-          return
-        }
-        this.serverBuildId ??= buildId
+      if (this.isWebAccess && (await this.servesNewWebBuild(res))) {
+        this.requireReload('Server serves a new web build')
+        return
       }
     } catch {
       if (remote && !this.config) {
@@ -1143,6 +1145,60 @@ export class WsTransport {
     // Token valid (or not required) — clear any previous auth error and connect
     this.setAuthError(null)
     this.connectWs(token)
+  }
+
+  /** Remember the server's web build; true when it changed since the first
+   *  connection, so this page runs old client code. */
+  private async servesNewWebBuild(res: Response): Promise<boolean> {
+    let buildId: string | null = null
+    try {
+      const body = (await res.json()) as { webBuildId?: string | null }
+      buildId = body.webBuildId || null
+    } catch {
+      // Non-JSON auth body: no build to compare.
+    }
+    if (buildId && this.serverBuildId && buildId !== this.serverBuildId) {
+      return true
+    }
+    this.serverBuildId ??= buildId
+    return false
+  }
+
+  /** Web Access reconnect: the sign-in probe runs while `socket` opens. A
+   *  refused cookie or a new web build still stops the socket. Not awaited,
+   *  so a retry is never blocked by a slow probe. */
+  private async probeAlongsideSocket(
+    authUrl: string,
+    socket: WebSocket | null
+  ): Promise<void> {
+    let res: Response
+    try {
+      res = await this.fetchAuth(authUrl)
+    } catch {
+      // The socket shows whether the server is reachable: it opens, or its
+      // close schedules the next attempt. A wake aborts the probe after it
+      // cleared that attempt, so start one here.
+      if (!this.ws && !this.connectRetryTimer) this.connect()
+      return
+    }
+    const closeSocket = () => {
+      if (socket && this.ws === socket) socket.close()
+    }
+    if (!res.ok) {
+      this.setAuthError(
+        "Enter the access token from Jean's Web Access settings.",
+        'signed-out'
+      )
+      // The refused socket may already have scheduled a retry.
+      if (this.connectRetryTimer) clearTimeout(this.connectRetryTimer)
+      this.connectRetryTimer = null
+      closeSocket()
+      return
+    }
+    if (await this.servesNewWebBuild(res)) {
+      this.requireReload('Server serves a new web build')
+      closeSocket()
+    }
   }
 
   private connectWs(token: string): void {
@@ -1253,15 +1309,20 @@ export class WsTransport {
       // Reject all pending command promises immediately — the server
       // response will never arrive on this socket. Prevents waiting
       // the full timeout (up to 10 min for long-running commands).
-      for (const [, pending] of this.pending.entries()) {
-        clearTimeout(pending.timeout)
-        pending.reject(new Error('WebSocket disconnected'))
-      }
-      this.pending.clear()
+      // A socket that never opened sent nothing: commands queued during the
+      // gap keep waiting for the next attempt (a reconnect tries the socket
+      // before it knows the server is reachable, issue #81).
+      if (wasConnected) {
+        for (const [, pending] of this.pending.entries()) {
+          clearTimeout(pending.timeout)
+          pending.reject(new Error('WebSocket disconnected'))
+        }
+        this.pending.clear()
 
-      // Their callers were just rejected above. Drop the unsent messages so
-      // the next connection cannot run commands nobody waits for.
-      this.queue = []
+        // Their callers were just rejected above. Drop the unsent messages so
+        // the next connection cannot run commands nobody waits for.
+        this.queue = []
+      }
 
       if (this.manualReconnectPending) {
         this.manualReconnectPending = false
@@ -1310,6 +1371,9 @@ export class WsTransport {
    *  connection is dead; protocol ping/pong is not visible to browser JS. */
   private static readonly MISSED_HEARTBEATS_BEFORE_DEAD = 2
   private static readonly LIVENESS_CHECK_INTERVAL = 1_000
+  /** Lateness allowed for a heartbeat before a hidden page's socket counts
+   *  as frozen. */
+  private static readonly HEARTBEAT_SLACK = 1_000
   /** Abort a Web Access sign-in probe that hangs on a dead network path. */
   private static readonly AUTH_TIMEOUT = 5_000
   /** Longest the app's resync may hold events after a reconnect. */
@@ -1595,7 +1659,12 @@ export class WsTransport {
   private handleWake = (): void => {
     if (!this._connectEnabled) return
     // visibilitychange also fires on hide — only act when the page is visible.
-    if (typeof document !== 'undefined' && document.hidden) return
+    if (typeof document !== 'undefined' && document.hidden) {
+      this.hiddenAt = Date.now()
+      return
+    }
+    const hiddenAt = this.hiddenAt
+    this.hiddenAt = 0
 
     const state = this.ws?.readyState
     if (state === WebSocket.CONNECTING) return // connectWatchdog covers this
@@ -1604,7 +1673,16 @@ export class WsTransport {
       // Socket claims to be open. After a suspend it may be a zombie, but a
       // recent socket may simply have queued frames. Replace one already past
       // the liveness timeout immediately so iOS resume adds no extra delay.
-      if (Date.now() - this._lastInbound > this.inboundTimeout) {
+      // So is one that got no frame while the page was hidden for longer
+      // than a heartbeat: iOS froze the page and its socket (issue #81).
+      // Browsers that keep a hidden page running receive the heartbeats.
+      const frozen =
+        hiddenAt > 0 &&
+        this._lastInbound <= hiddenAt &&
+        Date.now() - hiddenAt >
+          this.inboundTimeout / WsTransport.MISSED_HEARTBEATS_BEFORE_DEAD +
+            WsTransport.HEARTBEAT_SLACK
+      if (frozen || Date.now() - this._lastInbound > this.inboundTimeout) {
         console.warn('[WsTransport] Stale socket after resume, reconnecting')
         try {
           this.ws?.close()
@@ -1615,7 +1693,8 @@ export class WsTransport {
       }
       if (!this.config && !isNativeApp()) {
         const now = Date.now()
-        if (now - this.lastWakeCheckAt < WsTransport.WAKE_CHECK_DEBOUNCE_MS) return
+        if (now - this.lastWakeCheckAt < WsTransport.WAKE_CHECK_DEBOUNCE_MS)
+          return
         this.lastWakeCheckAt = now
         this.checkConnectionAfterWake()
       }

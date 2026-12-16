@@ -14,7 +14,7 @@ and prints medians:
 | --- | --- |
 | `cold` | empty cache: open URL → shell → tap project → rows → tap row → composer |
 | `warm` | reload with a warm cache (a PWA relaunch); notes whether the last chat reopened by itself |
-| `resume` | composer open, the WebSocket drops (iOS does this whenever the PWA goes to the background), the server is unreachable for `--drop-ms`, then: time until the composer is usable again, blocking overlay time, and whether the page reloaded |
+| `resume` | composer open, the WebSocket drops (iOS does this whenever the PWA goes to the background), the server is unreachable for `--drop-ms`, then: time until the composer is usable again (`backToUsableMs`), until the "Reconnecting…" pill is gone (`backToPillGoneMs`), blocking overlay time, and whether the page reloaded |
 
 "Usable" means the composer (`[data-chat-input]`) is visible, no full-screen
 loading screen is up, and a WebSocket is open.
@@ -56,6 +56,20 @@ Median of 5 runs, 180 ms RTT, 20 Mbit/s, 2× CPU, against a copy of real data.
 | cold: open → can send | 3.2 s | 3.1 s |
 | eager JS on first load | 2.07 MB | 1.41 MB |
 
+### Issue #81 (2026-12-16)
+
+Median of 5 runs, 180 ms RTT, `--drop-ms 800`, same sandbox data, the
+deployed build against this change:
+
+| resume | before | after |
+| --- | --- | --- |
+| network back → can send | 1118 ms | **937 ms** |
+| network back → pill gone | 1533 ms | **1127 ms** |
+
+The harness talks plain HTTP to localhost, so it does not count the TCP+TLS
+handshake the sign-in probe needs on a phone after a suspend, nor the up to
+1.5 s wake check on a frozen socket. Real reopens gain more.
+
 While the socket is down, web access keeps the last data on screen under a
 small "Reconnecting…" pill (`ReconnectingPill`) that appears only after 1.5 s,
 so most resumes show nothing. A view chunk that is still loading shows an
@@ -64,6 +78,15 @@ in-area spinner (`ViewLoading` in `MainWindowContent`), not the full-screen
 
 ## What keeps it fast
 
+- **Reconnect without a serial chain (#81).** A browser that already signed
+  in opens the new socket at once and runs the `/api/auth` probe alongside
+  it (`probeAlongsideSocket` in `src/lib/transport.ts`). A refused cookie or
+  a new web build still closes that socket. A socket attempt that never
+  opened does not reject commands queued during the gap. On wake, a socket
+  that got no frame while the page was hidden for longer than one heartbeat
+  is treated as frozen and replaced at once, without the wake check. The
+  pill goes as soon as the socket is open; `resyncAfterReconnect` runs
+  behind it while the transport holds stream events.
 - **No reload on a dropped socket.** The transport reopens the socket in
   memory and `resyncAfterReconnect` (`src/services/reconnect-resync.ts`)
   refreshes run state and queries. Only a restarted or updated server

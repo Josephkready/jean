@@ -4,6 +4,7 @@ import { render } from '@/test/test-utils'
 import type * as Environment from '@/lib/environment'
 import type * as Transport from '@/lib/transport'
 import { RECONNECTING_PILL_DELAY_MS } from '@/components/layout/ReconnectingPill'
+import { resyncAfterReconnect } from '@/services/reconnect-resync'
 import App from './App'
 
 interface Handlers {
@@ -102,6 +103,40 @@ describe('App web reconnect pill', () => {
       await handlers().reconnected()
     })
     expect(screen.queryByTestId('reconnecting-pill')).toBeNull()
+  })
+
+  // Issue #81: the pill covered the whole resync (run states, running turns)
+  // although commands work as soon as the socket is open.
+  it('clears the pill when the socket opens, before the resync finishes', async () => {
+    render(<App />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    act(() => handlers().disconnected())
+    act(() => {
+      vi.advanceTimersByTime(RECONNECTING_PILL_DELAY_MS)
+    })
+    expect(screen.getByTestId('reconnecting-pill')).toBeInTheDocument()
+
+    let finishResync: () => void = () => undefined
+    vi.mocked(resyncAfterReconnect).mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          finishResync = resolve
+        })
+    )
+    h.connected = true
+    let resynced: Promise<void> = Promise.resolve()
+    await act(async () => {
+      resynced = handlers().reconnected()
+      await Promise.resolve()
+    })
+    expect(screen.queryByTestId('reconnecting-pill')).toBeNull()
+
+    await act(async () => {
+      finishResync()
+      await resynced
+    })
   })
 
   it('keeps the pill when the socket dropped again during the resync', async () => {

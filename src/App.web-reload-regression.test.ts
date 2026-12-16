@@ -12,9 +12,9 @@ describe('web disconnect recovery UI', () => {
     expect(recovery).toMatch(
       /disconnected: \(\) => \{[\s\S]*?setWebReconnecting\(true\)/
     )
-    // The overlay stays until the page caught up, and through a second drop.
+    // The pill goes once the socket is open; the resync runs behind it (#81).
     expect(recovery).toMatch(
-      /await resyncAfterReconnect\(queryClient\)[\s\S]*?if \(isTransportConnected\(\)\) setWebReconnecting\(false\)/
+      /if \(isTransportConnected\(\)\) setWebReconnecting\(false\)\s*await resyncAfterReconnect\(queryClient\)/
     )
     // Only a restarted or updated server still reloads the page.
     expect(recovery.match(/window\.location\.reload\(\)/g)).toHaveLength(1)

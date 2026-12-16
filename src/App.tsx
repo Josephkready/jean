@@ -911,12 +911,11 @@ function App() {
       },
       reconnected: async () => {
         logger.info('WebSocket reconnected, resyncing')
-        try {
-          await resyncAfterReconnect(queryClient)
-        } finally {
-          // A drop during the resync keeps the pill for the next attempt.
-          if (isTransportConnected()) setWebReconnecting(false)
-        }
+        // The socket is open, so commands go out again: drop the pill now
+        // and catch up in the background. The transport holds stream events
+        // until the resync settles, so no reply text shows twice (#81).
+        if (isTransportConnected()) setWebReconnecting(false)
+        await resyncAfterReconnect(queryClient)
       },
       // A restarted or updated server cannot be resynced in this page.
       reloadRequired: () => {
