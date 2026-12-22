@@ -9,7 +9,6 @@ async function openPermissionsMenu(page: Page) {
   await expect(page.getByText('Test Project')).toBeVisible({ timeout: 5000 })
   await activateWorktree(page, 'fuzzy-tiger')
   await page.getByRole('button', { name: 'New chat' }).first().click()
-  await page.getByText('Jean Chat').click()
   const picker = page
     .locator('button[aria-label="Choose backend and model"]')
     .first()

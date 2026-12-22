@@ -23,8 +23,8 @@ test('a space opens straight into its chat; its worktree list is one menu away',
   )
   const composer = mockPage.locator('[data-chat-input]')
 
-  // The project is selected at startup
-  await expect(composer).toBeVisible()
+  // The project is selected at startup. The first load compiles the app.
+  await expect(composer).toBeVisible({ timeout: 20_000 })
   await expect(canvasRows.first()).toBeHidden()
 
   await openWorktreesPage(mockPage, 'Test Project')

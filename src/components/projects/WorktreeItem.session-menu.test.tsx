@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen } from '@/test/test-utils'
 import type { Worktree } from '@/types/projects'
 import { useProjectsStore } from '@/store/projects-store'
 import { useSubSessionStore } from '@/store/sub-session-store'
+import { useUIStore } from '@/store/ui-store'
 import { WorktreeItem } from './WorktreeItem'
 
 const mocks = vi.hoisted(() => ({
@@ -252,6 +253,27 @@ describe('WorktreeItem session context menu', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Collapse all' }))
 
     expect(useProjectsStore.getState().expandedWorktreeIds.size).toBe(0)
+  })
+
+  it('opens a default new chat for the base worktree from the chatsOnly New chat button', async () => {
+    const user = userEvent.setup()
+    render(
+      <WorktreeItem
+        worktree={{ ...worktree, session_type: 'base' }}
+        projectId="project-1"
+        projectPath="/tmp/project"
+        defaultBranch="main"
+        chatsOnly
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'New chat' }))
+
+    expect(useUIStore.getState().newSessionModeTarget).toMatchObject({
+      worktreeId: 'wt-1',
+      worktreePath: '/tmp/feature',
+      intent: 'default',
+    })
   })
 
   it('opens the label modal for the clicked session', async () => {

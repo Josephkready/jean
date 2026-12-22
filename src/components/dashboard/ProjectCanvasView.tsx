@@ -1,4 +1,5 @@
 import { Kbd } from '@/components/ui/kbd'
+import { logger } from '@/lib/logger'
 import { createPortal } from 'react-dom'
 import {
   TITLEBAR_ACTIONS_SLOT_ID,
@@ -1645,7 +1646,13 @@ export function ProjectCanvasView({
     // The mutation opens the new base session. If it fails, the worktree list
     // is the only useful screen left.
     createBaseSessionForChat(projectId, {
-      onError: () => useProjectsStore.getState().openWorktreesPage(projectId),
+      onError: error => {
+        logger.warn(
+          `Base session creation failed for project ${projectId}; falling back to the worktrees page`,
+          { error }
+        )
+        useProjectsStore.getState().openWorktreesPage(projectId)
+      },
     })
   }, [
     chatOnly,
@@ -2980,7 +2987,7 @@ export function ProjectCanvasView({
           <ThreadDetailsButton worktreeId={null} />,
           threadDetailsSlot
         )}
-      {chatOnly && !sessionModalOpen && (
+      {chatOnly && !isServer && !sessionModalOpen && (
         <div className="flex flex-1 items-center justify-center">
           <Spinner className="h-6 w-6" />
         </div>
@@ -2988,7 +2995,7 @@ export function ProjectCanvasView({
       <div
         className={cn(
           'flex-1 flex flex-col overflow-auto',
-          chatOnly && 'hidden'
+          chatOnly && (!isServer || sessionModalOpen) && 'hidden'
         )}
       >
         {/* Header and filters - sticky together over content */}
