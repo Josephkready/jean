@@ -94,6 +94,8 @@ export interface ChatToolbarProps {
   loadedLinearContexts: LoadedLinearIssueContext[]
   loadedSentryContexts: SentryIssueContext[]
   attachedSavedContexts: AttachedSavedContext[]
+  /** A toolbar menu opened: load the context lists that only menus show. */
+  onToolbarMenuOpen?: () => void
 
   /** Undefined hides magic commands (server sessions) */
   onOpenMagicModal?: () => void

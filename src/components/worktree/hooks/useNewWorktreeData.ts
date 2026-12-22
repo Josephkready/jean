@@ -1,3 +1,4 @@
+import type { TabId } from '../new-worktree-tabs'
 import { useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useProjectsStore } from '@/store/projects-store'
@@ -51,7 +52,8 @@ import {
 
 export function useNewWorktreeData(
   searchQuery: string,
-  includeClosed: boolean
+  includeClosed: boolean,
+  activeTab: TabId
 ) {
   const queryClient = useQueryClient()
   const selectedProjectId = useProjectsStore(state => state.selectedProjectId)
@@ -289,7 +291,8 @@ export function useNewWorktreeData(
   } = useDependabotAlerts(
     selectedProject?.path ?? null,
     selectedProject?.id,
-    securityState
+    securityState,
+    { enabled: activeTab === 'security' }
   )
 
   const filteredSecurityAlerts = useMemo(() => {
@@ -309,7 +312,9 @@ export function useNewWorktreeData(
     refetch: refetchAdvisories,
   } = useRepositoryAdvisories(
     selectedProject?.path ?? null,
-    selectedProject?.id
+    selectedProject?.id,
+    undefined,
+    { enabled: activeTab === 'security' }
   )
 
   const filteredAdvisories = useMemo(() => {
@@ -357,7 +362,10 @@ export function useNewWorktreeData(
     isFetching: isRefetchingSentryIssues,
     error: sentryIssuesError,
     refetch: refetchSentryIssues,
-  } = useSentryIssues(selectedProjectId, debouncedSearchQuery)
+  } = useSentryIssues(
+    activeTab === 'sentry' ? selectedProjectId : null,
+    debouncedSearchQuery
+  )
   const filteredSentryIssues = useMemo(
     () => filterSentryIssues(sentryIssues, searchQuery),
     [sentryIssues, searchQuery]

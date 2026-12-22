@@ -49,6 +49,7 @@ import {
   getBackendLabel,
   getBackendPlainLabel,
 } from '@/components/ui/backend-label'
+import { resolveActiveBackends } from '@/lib/active-backends'
 import type { CliBackend } from '@/types/preferences'
 import { usePreferences } from '@/services/preferences'
 import { useIsMobile } from '@/hooks/use-mobile'
@@ -110,22 +111,33 @@ export function NewSessionModeModal() {
   const targetServerId = serverTarget
     ? (parseServerResourceKey(serverTarget.worktreeId)?.serverId ?? 'local')
     : 'local'
-  const statusOptions = { enabled: target !== null, serverId: targetServerId }
-  const claudeStatus = useClaudeCliStatus(statusOptions)
-  const codexStatus = useCodexCliStatus(statusOptions)
-  const opencodeStatus = useOpencodeCliStatus(statusOptions)
-  const cursorStatus = useCursorCliStatus(statusOptions)
-  const piStatus = usePiCliStatus(statusOptions)
-  const commandcodeStatus = useCommandCodeCliStatus({
-    enabled: target !== null,
+  const { data: preferences } = usePreferences(targetServerId)
+  const activeBackends = useMemo(
+    () => resolveActiveBackends(preferences),
+    [preferences]
+  )
+  const statusOptions = (backend: CliBackend) => ({
+    enabled:
+      target !== null &&
+      !!preferences &&
+      (!activeBackends || activeBackends.has(backend)),
     serverId: targetServerId,
   })
-  const grokStatus = useGrokCliStatus(statusOptions)
-  const kimiStatus = useKimiCliStatus(statusOptions)
-  const devinStatus = useDevinCliStatus(statusOptions)
-  const antigravityStatus = useAntigravityCliStatus(statusOptions)
-  const museStatus = useMuseCliStatus(statusOptions)
-  const { data: preferences } = usePreferences(targetServerId)
+  const claudeStatus = useClaudeCliStatus(statusOptions('claude'))
+  const codexStatus = useCodexCliStatus(statusOptions('codex'))
+  const opencodeStatus = useOpencodeCliStatus(statusOptions('opencode'))
+  const cursorStatus = useCursorCliStatus(statusOptions('cursor'))
+  const piStatus = usePiCliStatus(statusOptions('pi'))
+  const commandcodeStatus = useCommandCodeCliStatus(
+    statusOptions('commandcode')
+  )
+  const grokStatus = useGrokCliStatus(statusOptions('grok'))
+  const kimiStatus = useKimiCliStatus(statusOptions('kimi'))
+  const devinStatus = useDevinCliStatus(statusOptions('devin'))
+  const antigravityStatus = useAntigravityCliStatus(
+    statusOptions('antigravity')
+  )
+  const museStatus = useMuseCliStatus(statusOptions('muse'))
   const [nativePickerKind, setNativePickerKind] =
     useState<NativeCliSessionKind | null>(null)
   const [nativePickerInitialCommandArgs, setNativePickerInitialCommandArgs] =
@@ -195,8 +207,13 @@ export function NewSessionModeModal() {
         installed: Boolean(status.installed),
         command: status.path ?? backendCommands[backend],
       }
-    }).filter(choice => choice.installed)
+    }).filter(
+      choice =>
+        choice.installed &&
+        (!activeBackends || activeBackends.has(choice.backend))
+    )
   }, [
+    activeBackends,
     claudeStatus.data?.installed,
     claudeStatus.data?.path,
     codexStatus.data?.installed,

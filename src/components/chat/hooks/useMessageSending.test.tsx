@@ -175,6 +175,7 @@ function renderUseMessageSending({
       mcpServersDataRef: { current: [] },
       enabledMcpServersRef: { current: [] },
       selectedBackendRef: { current: selectedBackend },
+      selectedBackend,
       preferences: {
         codex_goal_execution_mode: goalMode,
         codex_auto_steer_enabled: autoSteer,

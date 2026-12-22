@@ -1205,12 +1205,14 @@ export function ProjectCanvasView({
     staleTime: FORGE_COUNT_STALE_TIME,
     ownerId: projectId ?? undefined,
   })
+  // Security counts show only inside the project menu.
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false)
   const { data: alerts } = useDependabotAlerts(
     project?.path ?? null,
     project?.id,
     'open',
     {
-      enabled: githubCountsEnabled,
+      enabled: projectMenuOpen && githubCountsEnabled,
       staleTime: FORGE_COUNT_STALE_TIME,
     }
   )
@@ -1219,7 +1221,7 @@ export function ProjectCanvasView({
     project?.id,
     undefined,
     {
-      enabled: githubCountsEnabled,
+      enabled: projectMenuOpen && githubCountsEnabled,
       staleTime: FORGE_COUNT_STALE_TIME,
     }
   )
@@ -3306,7 +3308,10 @@ export function ProjectCanvasView({
                 <h2 className="truncate text-sm font-normal text-muted-foreground">
                   {project.name}
                 </h2>
-                <DropdownMenu>
+                <DropdownMenu
+                  open={projectMenuOpen}
+                  onOpenChange={setProjectMenuOpen}
+                >
                   <DropdownMenuTrigger asChild>
                     <Button
                       variant="ghost"

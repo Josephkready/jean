@@ -157,6 +157,7 @@ export interface MobileSettingsMenuHandle {
 }
 
 interface MobileSettingsMenuProps {
+  onMenuOpen?: () => void
   isDisabled: boolean
   providerLocked?: boolean
   selectedBackend: CliBackend
@@ -220,6 +221,7 @@ interface MobileSettingsMenuProps {
 }
 
 export function MobileSettingsMenu({
+  onMenuOpen,
   isDisabled,
   selectedBackend,
   selectedModel,
@@ -505,12 +507,13 @@ export function MobileSettingsMenu({
     (open: boolean) => {
       setMenuOpen(open)
       if (open) {
+        onMenuOpen?.()
         setResumeCommand(getActiveResumeCommand())
         // Pick up MCP servers added or signed in to from a terminal in Jean.
         invalidateMcpServers()
       }
     },
-    [getActiveResumeCommand]
+    [getActiveResumeCommand, onMenuOpen]
   )
 
   const handleCopyResumeCommand = useCallback(() => {

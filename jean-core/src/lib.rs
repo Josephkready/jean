@@ -323,6 +323,8 @@ pub struct AppPreferences {
     #[serde(default)]
     pub custom_pi_providers: Vec<PiProviderProfile>, // PI custom providers (index; disk = models.json)
     #[serde(default)]
+    pub active_backends: Option<Vec<String>>, // Backends offered in pickers and probed at startup (None = Jean decides)
+    #[serde(default)]
     pub favorite_models: Vec<String>, // Favourited model keys ("backend:model") shown at top of picker
     #[serde(default)]
     pub favorite_package_scripts: Vec<String>, // Favourited package script keys ("project_id:script")
@@ -3654,6 +3656,7 @@ impl Default for AppPreferences {
             custom_codex_providers: Vec::new(),
             default_codex_provider: None,
             custom_pi_providers: Vec::new(),
+            active_backends: None,
             favorite_models: Vec::new(),
             favorite_package_scripts: Vec::new(),
             favorite_base_branches: Vec::new(),
