@@ -353,8 +353,6 @@ export function useCliVersionCheck() {
         { type: 'opencode', info: opencode, versions: opencodeVersions },
         { type: 'pi', info: pi, versions: piVersions },
         { type: 'coderabbit', info: coderabbit, versions: coderabbitVersions },
-      ]
-      checks.push(
         {
           type: 'commandcode',
           info: commandcode,
@@ -369,8 +367,8 @@ export function useCliVersionCheck() {
           type: 'devin',
           info: devin,
           versions: devinVersions,
-        }
-      )
+        },
+      ]
 
       for (const { type, info, versions } of checks) {
         if (!info.version || !versions?.length) continue

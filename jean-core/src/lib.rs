@@ -1049,6 +1049,17 @@ mod tests {
     }
 
     #[test]
+    fn active_backends_is_a_server_preference() {
+        let mut preferences = AppPreferences::default();
+        preferences.active_backends = Some(vec!["claude".to_string()]);
+
+        let value = server_preferences_value(&preferences).unwrap();
+
+        assert_eq!(value["active_backends"], json!(["claude"]));
+        assert!(value.get("theme").is_none());
+    }
+
+    #[test]
     fn browser_default_host_is_a_server_preference_and_leaves_jean_mcp_on() {
         let mut preferences = AppPreferences::default();
         assert!(preferences.browser_default_host.is_none());
@@ -1668,6 +1679,30 @@ mod tests {
         assert_eq!(reloaded.keybindings, forward.keybindings);
         assert_eq!(reloaded.keybindings["focus_chat_input"], "mod+k");
         assert_eq!(preferences_file_contents(&reloaded).unwrap(), saved);
+    }
+
+    #[test]
+    fn app_preferences_active_backends_missing_stays_unset() {
+        let mut prefs_json = serde_json::to_value(AppPreferences::default()).unwrap();
+        prefs_json.as_object_mut().unwrap().remove("active_backends");
+
+        let prefs: AppPreferences = serde_json::from_value(prefs_json).unwrap();
+
+        assert!(prefs.active_backends.is_none());
+    }
+
+    #[test]
+    fn app_preferences_active_backends_round_trips_through_saved_file() {
+        let mut prefs = AppPreferences::default();
+        prefs.active_backends = Some(vec!["claude".to_string(), "codex".to_string()]);
+
+        let saved = preferences_file_contents(&prefs).unwrap();
+        let reloaded: AppPreferences = serde_json::from_str(&saved).unwrap();
+
+        assert_eq!(
+            reloaded.active_backends,
+            Some(vec!["claude".to_string(), "codex".to_string()])
+        );
     }
 
     #[test]
