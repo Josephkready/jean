@@ -1684,7 +1684,10 @@ mod tests {
     #[test]
     fn app_preferences_active_backends_missing_stays_unset() {
         let mut prefs_json = serde_json::to_value(AppPreferences::default()).unwrap();
-        prefs_json.as_object_mut().unwrap().remove("active_backends");
+        prefs_json
+            .as_object_mut()
+            .unwrap()
+            .remove("active_backends");
 
         let prefs: AppPreferences = serde_json::from_value(prefs_json).unwrap();
 
