@@ -322,8 +322,12 @@ pub struct AppPreferences {
     pub default_codex_provider: Option<String>, // Default Codex provider profile name (None = built-in)
     #[serde(default)]
     pub custom_pi_providers: Vec<PiProviderProfile>, // PI custom providers (index; disk = models.json)
+    /// Backends shown in pickers and probed at startup.
+    /// None = Claude, Codex, Antigravity, plus the default backend, Magic prompt backends and favorites.
+    /// Some(list) = that list, plus only the default backend and Magic prompt backends.
+    /// The backend of an open session always stays usable.
     #[serde(default)]
-    pub active_backends: Option<Vec<String>>, // Backends offered in pickers and probed at startup (None = Jean decides)
+    pub active_backends: Option<Vec<String>>,
     #[serde(default)]
     pub favorite_models: Vec<String>, // Favourited model keys ("backend:model") shown at top of picker
     #[serde(default)]
@@ -5773,6 +5777,10 @@ pub fn initialize_runtime(context: &RuntimeContext) -> Result<(), String> {
 
 pub async fn start_runtime_services(context: RuntimeContext) -> Result<(), String> {
     let preferences = load_preferences(context.clone()).await?;
+    log::info!(
+        "Starting runtime services (active_backends: {:?})",
+        preferences.active_backends
+    );
     platform::init_wsl_config(
         preferences.wsl_enabled && !preferences.wsl_distro.trim().is_empty(),
         preferences.wsl_distro.clone(),
