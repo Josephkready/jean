@@ -65,6 +65,9 @@ interface ProjectsUIState {
   // Project canvas settings per project
   projectCanvasSettings: Record<string, ProjectCanvasSettings>
   projectCanvasActiveFilters: Record<string, string>
+
+  /** Project showing its worktree list; every other project opens its chat. */
+  worktreesPageProjectId: string | null
   sidebarServerFilter: string | null
   sidebarDensity: SidebarDensity
   // Left sidebar section headers (Folders, Projects, Servers, Snoozed): true=collapsed
@@ -104,6 +107,8 @@ interface ProjectsUIState {
 
   // Actions
   selectProject: (id: string | null) => void
+  openWorktreesPage: (projectId: string) => void
+  closeWorktreesPage: () => void
   selectWorktree: (id: string | null) => void
   toggleProjectExpanded: (id: string) => void
   setProjectExpanded: (id: string, expanded: boolean) => void
@@ -190,6 +195,7 @@ export const useProjectsStore = create<ProjectsUIState>()(
       projectAccessTimestamps: {},
       projectCanvasSettings: {},
       projectCanvasActiveFilters: {},
+      worktreesPageProjectId: null,
       sidebarServerFilter: null,
       sidebarDensity: 'compact',
       sidebarSectionCollapsed: {},
@@ -216,12 +222,33 @@ export const useProjectsStore = create<ProjectsUIState>()(
           state => ({
             selectedProjectId: id,
             selectedWorktreeId: null,
+            worktreesPageProjectId:
+              state.worktreesPageProjectId === id
+                ? state.worktreesPageProjectId
+                : null,
             projectAccessTimestamps: id
               ? { ...state.projectAccessTimestamps, [id]: Date.now() }
               : state.projectAccessTimestamps,
           }),
           undefined,
           'selectProject'
+        ),
+
+      openWorktreesPage: projectId =>
+        set(
+          { selectedProjectId: projectId, worktreesPageProjectId: projectId },
+          undefined,
+          'openWorktreesPage'
+        ),
+
+      closeWorktreesPage: () =>
+        set(
+          state =>
+            state.worktreesPageProjectId === null
+              ? state
+              : { worktreesPageProjectId: null },
+          undefined,
+          'closeWorktreesPage'
         ),
 
       selectWorktree: id =>

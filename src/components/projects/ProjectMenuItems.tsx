@@ -4,9 +4,7 @@ import {
   ExternalLink,
   Folder,
   FolderOpen,
-  Home,
-  Download,
-  Plus,
+  GitBranch,
   Settings,
   Terminal,
   Trash2,
@@ -28,24 +26,14 @@ export function ProjectMenuItems({ ui, actions }: ProjectMenuItemsProps) {
 
   return (
     <>
-      <ui.Item onClick={actions.handleNewWorktree}>
-        <Plus className="mr-2 h-4 w-4" />
-        New Worktree
-      </ui.Item>
-
-      <ui.Item onClick={actions.handleImportWorktree}>
-        <Download className="mr-2 h-4 w-4" />
-        Import Existing Worktree
-      </ui.Item>
-
-      <ui.Item onClick={actions.handleNewBaseSession}>
-        <Home className="mr-2 h-4 w-4" />
-        Open Base Session
-      </ui.Item>
-
       <ui.Item onClick={actions.handleOpenSettings}>
         <Settings className="mr-2 h-4 w-4" />
         Project Settings
+      </ui.Item>
+
+      <ui.Item onClick={actions.handleOpenWorktrees}>
+        <GitBranch className="mr-2 h-4 w-4" />
+        Worktrees
       </ui.Item>
 
       <ui.Separator />

@@ -4,7 +4,7 @@
  *
  * Drives a real browser through the phone flow and reports wall times:
  *
- *   cold   - empty cache: open URL -> shell -> tap project -> tap row -> composer
+ *   cold   - empty cache: open URL -> shell -> tap project -> composer
  *   warm   - reopen with a warm HTTP cache (the PWA relaunch case)
  *   resume - composer open, the WebSocket drops (iOS kills it in the
  *            background), then: time until the composer is usable again,
@@ -16,7 +16,7 @@
  *
  * Usage:
  *   node scripts/measure-pwa-load.mjs --url http://127.0.0.1:28591/ \
- *     --project jean --row "Base Session" [--runs 5] [--rtt 180] \
+ *     --project jean [--row "worktree name"] [--runs 5] [--rtt 180] \
  *     [--down-kbps 20000] [--cpu 2] [--browser chromium|webkit] [--json out.json]
  *
  * Network/CPU throttling uses Chrome DevTools Protocol, so it applies to
@@ -158,10 +158,11 @@ async function openSession(page, sockets) {
       .first()
       .click({ timeout: TIMEOUT })
   }
-  await rowLocator.waitFor({ state: 'visible', timeout: TIMEOUT })
+  // Without --row, the project tap opens the chat itself.
+  if (opts.row) await rowLocator.waitFor({ state: 'visible', timeout: TIMEOUT })
   t.projectToRowsMs = Date.now() - startProject
   const startRow = Date.now()
-  await rowLocator.click()
+  if (opts.row) await rowLocator.click()
   await waitFor(page, usable, 'composer', sockets)
   t.rowToComposerMs = Date.now() - startRow
   return t
@@ -233,7 +234,8 @@ async function runResume(page, sockets) {
   await page.route('**/api/**', route =>
     sockets.blocked ? route.abort() : route.continue()
   )
-  for (const ws of [...sockets.live]) await ws.close({ code: 1006, reason: 'drop' })
+  for (const ws of [...sockets.live])
+    await ws.close({ code: 1006, reason: 'drop' })
   sockets.live.clear()
 
   // Sample the UI while the socket is down.
@@ -241,7 +243,11 @@ async function runResume(page, sockets) {
   let pillSeen = false
   let composerHiddenMs = 0
   const sample = async () => {
-    const s = await probe(page).catch(() => ({ overlay: true, composer: false, pill: false }))
+    const s = await probe(page).catch(() => ({
+      overlay: true,
+      composer: false,
+      pill: false,
+    }))
     if (s.overlay) overlayMs += 20
     if (!s.composer) composerHiddenMs += 20
     if (s.pill) pillSeen = true
@@ -308,7 +314,9 @@ for (const scen of Object.keys(rows[0])) {
   for (const k of Object.keys(rows[0][scen])) {
     const vals = rows.map(r => r[scen][k])
     summary[scen][k] =
-      typeof vals[0] === 'number' ? median(vals) : vals.filter(Boolean).length + `/${vals.length}`
+      typeof vals[0] === 'number'
+        ? median(vals)
+        : vals.filter(Boolean).length + `/${vals.length}`
   }
 }
 const out = {

@@ -8,7 +8,9 @@ test.describe('Navigation', () => {
     })
 
     // Open sidebar panel if not visible
-    const projectsHeader = mockPage.getByRole('tab', { name: 'Workspace' })
+    const projectsHeader = mockPage.getByRole('button', {
+      name: 'Sidebar options',
+    })
     if (!(await projectsHeader.isVisible().catch(() => false))) {
       await mockPage.keyboard.press('ControlOrMeta+b')
       await mockPage.waitForTimeout(500)
@@ -34,7 +36,9 @@ test.describe('Navigation', () => {
     })
 
     // Open sidebar
-    const projectsHeader = mockPage.getByRole('tab', { name: 'Workspace' })
+    const projectsHeader = mockPage.getByRole('button', {
+      name: 'Sidebar options',
+    })
     if (!(await projectsHeader.isVisible().catch(() => false))) {
       await mockPage.keyboard.press('ControlOrMeta+b')
       await mockPage.waitForTimeout(500)

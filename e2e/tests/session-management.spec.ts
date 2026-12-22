@@ -9,7 +9,7 @@ test.describe('Session Management', () => {
     await activateWorktree(mockPage, 'fuzzy-tiger')
 
     // Click new session button
-    await mockPage.locator('button[aria-label="New session"]').click()
+    await mockPage.locator('button[aria-label="New chat"]').click()
     await mockPage.waitForTimeout(500)
 
     // A session tab should appear with data-session-id
@@ -28,9 +28,9 @@ test.describe('Session Management', () => {
     await activateWorktree(mockPage, 'fuzzy-tiger')
 
     // Create two sessions
-    await mockPage.locator('button[aria-label="New session"]').click()
+    await mockPage.locator('button[aria-label="New chat"]').click()
     await mockPage.waitForTimeout(500)
-    await mockPage.locator('button[aria-label="New session"]').click()
+    await mockPage.locator('button[aria-label="New chat"]').click()
     await mockPage.waitForTimeout(500)
 
     // Should have 2 session tabs
@@ -54,7 +54,7 @@ test.describe('Session Management', () => {
     await activateWorktree(mockPage, 'fuzzy-tiger')
 
     // Create a session
-    await mockPage.locator('button[aria-label="New session"]').click()
+    await mockPage.locator('button[aria-label="New chat"]').click()
     await mockPage.waitForTimeout(500)
 
     const sessionTab = mockPage.locator('[data-session-id]').first()

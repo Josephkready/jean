@@ -285,12 +285,12 @@ export async function activateWorktree(
   worktreeName: string
 ): Promise<void> {
   // Ensure sidebar is visible
-  const projectsHeader = page.getByRole('tab', { name: 'Workspace' })
-  if (!(await projectsHeader.isVisible().catch(() => false))) {
+  const sidebarOptions = page.getByRole('button', { name: 'Sidebar options' })
+  if (!(await sidebarOptions.isVisible().catch(() => false))) {
     await page.keyboard.press('ControlOrMeta+b')
     await page.waitForTimeout(500)
   }
-  await expect(projectsHeader).toBeVisible({ timeout: 3000 })
+  await expect(sidebarOptions).toBeVisible({ timeout: 3000 })
 
   // Click the worktree name in the sidebar row (the canvas lists it too).
   // The row's centre is its expand toggle, which only lists the sessions.
@@ -304,4 +304,23 @@ export async function activateWorktree(
   await expect(
     page.getByText('Your imagination is the only limit')
   ).not.toBeVisible({ timeout: 3000 })
+}
+
+/** Helper: show a project's worktree list (project menu > Worktrees). */
+export async function openWorktreesPage(
+  page: Page,
+  projectName: string
+): Promise<void> {
+  const row = page.locator('[data-testid^="project-row-"]').filter({
+    has: page.getByRole('button', { name: projectName, exact: true }),
+  })
+  await expect(
+    page.getByRole('button', { name: 'Open Settings' })
+  ).toBeVisible()
+  if (!(await row.isVisible().catch(() => false))) {
+    await page.keyboard.press('ControlOrMeta+b')
+  }
+  await row.hover()
+  await row.getByRole('button', { name: 'Project options' }).click()
+  await page.getByRole('menuitem', { name: 'Worktrees', exact: true }).click()
 }

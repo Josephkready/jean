@@ -231,6 +231,7 @@ describe('SessionChatModal session renaming (Fixes #57)', () => {
         worktree={worktree}
         project={project}
         isOpen={true}
+        hasWorktreeList
         onClose={onClose}
         onRequestCloseWorktree={vi.fn()}
       />
@@ -273,6 +274,7 @@ describe('SessionChatModal session renaming (Fixes #57)', () => {
         worktree={worktree}
         project={project}
         isOpen={true}
+        hasWorktreeList
         onClose={onClose}
         onRequestCloseWorktree={vi.fn()}
       />
@@ -306,6 +308,7 @@ describe('SessionChatModal session renaming (Fixes #57)', () => {
         worktree={worktree}
         project={project}
         isOpen={true}
+        hasWorktreeList
         onClose={onClose}
         onRequestCloseWorktree={vi.fn()}
       />

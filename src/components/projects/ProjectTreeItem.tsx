@@ -26,7 +26,6 @@ import { ProjectContextMenu } from './ProjectContextMenu'
 import { ProjectMenuItems } from './ProjectMenuItems'
 import { useProjectMenuActions } from './useProjectMenuActions'
 import { RowOptionsMenu, dropdownMenuPrimitives } from './menu-primitives'
-import { CollapsedCountBadge } from './CollapsedCountBadge'
 
 interface ProjectTreeItemProps {
   project: Project
@@ -117,7 +116,21 @@ export function ProjectTreeItem({ project }: ProjectTreeItemProps) {
   const handleClick = useCallback(() => {
     if (isEditing || isOffline) return
 
-    selectProject(project.id)
+    const { closeWorktreesPage, selectedWorktreeId } =
+      useProjectsStore.getState()
+    closeWorktreesPage()
+    const base = worktrees.find(isBaseSession)
+    if (selectedProjectId !== project.id) {
+      selectProject(project.id)
+    } else if (base && selectedWorktreeId !== base.id) {
+      // Already open on another worktree's chat: go to the space's own chat.
+      useUIStore
+        .getState()
+        .markWorktreeForAutoOpenSession(
+          base.id,
+          useChatStore.getState().activeSessionIds[base.id]
+        )
+    }
     clearActiveWorktree()
     if (isMobile) {
       useUIStore.getState().setLeftSidebarVisible(false)
@@ -126,6 +139,8 @@ export function ProjectTreeItem({ project }: ProjectTreeItemProps) {
     isEditing,
     isOffline,
     project.id,
+    worktrees,
+    selectedProjectId,
     selectProject,
     clearActiveWorktree,
     isMobile,
@@ -280,12 +295,6 @@ export function ProjectTreeItem({ project }: ProjectTreeItemProps) {
                   <DisclosureChevron open={isExpanded} className="size-3" />
                 </button>
               )}
-              {/* Left of the sync badge so it does not move it on hover (#912) */}
-              <CollapsedCountBadge
-                count={worktreeCount}
-                label="workspaces"
-                isExpanded={isExpanded}
-              />
             </span>
           )}
 
@@ -343,7 +352,7 @@ export function ProjectTreeItem({ project }: ProjectTreeItemProps) {
         </div>
       </ProjectContextMenu>
 
-      {/* Worktrees */}
+      {/* Chats, then any extra worktrees */}
       {isExpanded && (
         <WorktreeList
           projectId={project.id}

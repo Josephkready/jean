@@ -57,6 +57,23 @@ describe('ProjectsStore', () => {
     })
   })
 
+  describe('worktrees page', () => {
+    it('stays open for its own project and closes for another', () => {
+      const { openWorktreesPage, selectProject } = useProjectsStore.getState()
+
+      openWorktreesPage('project-1')
+      expect(useProjectsStore.getState().selectedProjectId).toBe('project-1')
+      // The page's own buttons re-select the project before they open dialogs.
+      selectProject('project-1')
+      expect(useProjectsStore.getState().worktreesPageProjectId).toBe(
+        'project-1'
+      )
+
+      selectProject('project-2')
+      expect(useProjectsStore.getState().worktreesPageProjectId).toBeNull()
+    })
+  })
+
   describe('project expansion', () => {
     it('toggles project expanded state', () => {
       const { toggleProjectExpanded } = useProjectsStore.getState()
