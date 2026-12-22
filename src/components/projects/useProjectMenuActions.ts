@@ -1,7 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import type { Project, Worktree } from '@/types/projects'
 import {
-  useCreateBaseSession,
   useMoveItem,
   useOpenProjectOnGitHub,
   useOpenProjectWorktreesFolder,
@@ -13,12 +12,11 @@ import {
 } from '@/services/projects'
 import { usePreferences } from '@/services/preferences'
 import { useProjectsStore } from '@/store/projects-store'
-import { closeLeftSidebarOnMobile, useUIStore } from '@/store/ui-store'
-import { requestImportExistingWorktree } from '@/lib/import-existing-worktree'
+import { closeLeftSidebarOnMobile } from '@/store/ui-store'
+import { useChatStore } from '@/store/chat-store'
 
 /** Sidebar project actions, computed once per row for both of its menus. */
 export function useProjectMenuActions(project: Project) {
-  const createBaseSession = useCreateBaseSession()
   const moveItem = useMoveItem()
   const removeProject = useRemoveProject()
   const openOnGitHub = useOpenProjectOnGitHub()
@@ -43,24 +41,16 @@ export function useProjectMenuActions(project: Project) {
   const openProjectSettings = useProjectsStore(
     state => state.openProjectSettings
   )
-  const selectProject = useProjectsStore(state => state.selectProject)
-  const setNewWorktreeModalOpen = useUIStore(
-    state => state.setNewWorktreeModalOpen
-  )
 
   return {
     project,
     preferences,
     worktreeCount,
     isNested: project.parent_id !== undefined,
-    handleNewWorktree: () => {
-      selectProject(project.id)
-      setNewWorktreeModalOpen(true)
-    },
-    handleImportWorktree: () => requestImportExistingWorktree(project.id),
-    handleNewBaseSession: () => {
+    handleOpenWorktrees: () => {
       closeLeftSidebarOnMobile()
-      createBaseSession.mutate(project.id)
+      useChatStore.getState().clearActiveWorktree()
+      useProjectsStore.getState().openWorktreesPage(project.id)
     },
     handleOpenSettings: () => openProjectSettings(project.id),
     handleOpenInEditor: () =>

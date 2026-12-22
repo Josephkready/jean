@@ -141,6 +141,7 @@ const SortableWorktree = memo(function SortableWorktree({
         projectId={projectId}
         projectPath={projectPath}
         defaultBranch={defaultBranch}
+        chatsOnly={isBaseSession(worktree)}
       />
     </div>
   )

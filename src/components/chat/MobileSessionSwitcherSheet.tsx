@@ -64,7 +64,7 @@ export function MobileSessionSwitcherSheet({
       onOpenChange={onOpenChange}
       title={
         <span className="flex items-center gap-2">
-          <span className="min-w-0 truncate">Sessions · {title}</span>
+          <span className="min-w-0 truncate">Chats · {title}</span>
           <button
             type="button"
             className="ml-auto flex shrink-0 items-center gap-1 rounded-md bg-muted px-2.5 py-1.5 text-xs font-medium"
@@ -75,11 +75,11 @@ export function MobileSessionSwitcherSheet({
             data-testid="mobile-session-switcher-new"
           >
             <Plus className="size-3.5" />
-            New session
+            New chat
           </button>
         </span>
       }
-      description="Switch to another session in this worktree"
+      description="Switch to another chat in this space"
     >
       {groups.map(({ group, cards: groupCards }) => (
         <div key={group} className="py-1">

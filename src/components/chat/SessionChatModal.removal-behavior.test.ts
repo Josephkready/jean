@@ -14,7 +14,9 @@ describe('SessionChatModal removal behavior', () => {
 
     expect(start).toBeGreaterThan(-1)
     expect(gesture).toContain('setLeftSidebarVisible(true)')
-    expect(gesture).toContain('const swipeGoesBack = isMobile && !isServer')
+    expect(gesture).toContain(
+      'const swipeGoesBack = isMobile && hasWorktreeList'
+    )
     expect(gesture).toContain(
       'onSwipeBack: swipeGoesBack ? onClose : swipeOpenSidebar'
     )
@@ -161,10 +163,6 @@ describe('SessionChatModal removal behavior', () => {
     expect(source).toMatch(
       /isMobile &&\s+'text-muted-foreground hover:text-foreground'/
     )
-    expect(source).toContain(
-      "? 'h-7 w-7 text-muted-foreground hover:text-foreground'"
-    )
-    expect(source).toContain('aria-label="New session"')
   })
 
   it('refreshes the session list when the modal opens', () => {

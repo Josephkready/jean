@@ -164,7 +164,7 @@ test.describe('MCP Server Session Persistence', () => {
       timeout: 5000,
     })
     await activateWorktree(mockPage, 'fuzzy-tiger')
-    await mockPage.locator('button[aria-label="New session"]').click()
+    await mockPage.locator('button[aria-label="New chat"]').click()
     await mockPage.waitForTimeout(500)
 
     // Widen viewport so MCP button is visible
@@ -215,7 +215,7 @@ test.describe('MCP Server Session Persistence', () => {
       timeout: 5000,
     })
     await activateWorktree(mockPage, 'fuzzy-tiger')
-    await mockPage.locator('button[aria-label="New session"]').click()
+    await mockPage.locator('button[aria-label="New chat"]').click()
     await mockPage.waitForTimeout(500)
 
     // Widen viewport so MCP button is visible

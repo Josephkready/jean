@@ -6,6 +6,7 @@ import {
   GitBranch,
   GitPullRequestArrow,
   MessageCircle,
+  Plus,
 } from '@/components/icons/reicon'
 import { DisclosureChevron } from './DisclosureChevron'
 import { MiddleTruncate } from '@/components/ui/middle-truncate'
@@ -13,7 +14,7 @@ import { cn } from '@/lib/utils'
 import { isBaseSession, type Worktree } from '@/types/projects'
 import { useProjectsStore } from '@/store/projects-store'
 import { useChatStore } from '@/store/chat-store'
-import { useUIStore } from '@/store/ui-store'
+import { closeLeftSidebarOnMobile, useUIStore } from '@/store/ui-store'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { pushNeedsRemotePicker, useRemotePicker } from '@/hooks/useRemotePicker'
 import { WorktreeContextMenu } from './WorktreeContextMenu'
@@ -69,6 +70,8 @@ import { CollapsedCountBadge } from './CollapsedCountBadge'
 
 interface WorktreeItemProps {
   worktree: Worktree
+  /** Show only the chats, directly under the project row. */
+  chatsOnly?: boolean
   projectId: string
   projectPath: string
   defaultBranch: string
@@ -81,6 +84,8 @@ interface WorktreeSessionListProps {
   sessions: Session[]
   isSelected: boolean
   isNarrowSidebar: boolean
+  /** The list sits directly under the project: no own indent, no groups. */
+  flat?: boolean
   onSessionSelect: (sessionId: string) => void
   /** Close a session, offering its finished sub-sessions too. */
   onSessionRemove: (session: Session, finishedSubSessionIds: string[]) => void
@@ -98,6 +103,7 @@ const WorktreeSessionList = memo(function WorktreeSessionList({
   sessions,
   isSelected,
   isNarrowSidebar,
+  flat = false,
   onSessionSelect,
   onSessionRemove,
 }: WorktreeSessionListProps) {
@@ -219,31 +225,33 @@ const WorktreeSessionList = memo(function WorktreeSessionList({
   return (
     <div
       className={cn(
-        'border-l border-border/20 py-0.5',
-        isNarrowSidebar ? 'ml-6' : 'ml-9'
+        !flat && 'border-l border-border/20 py-0.5',
+        !flat && (isNarrowSidebar ? 'ml-6' : 'ml-9')
       )}
     >
       {sessionGroups.map(group => {
         const groupConfig = statusConfig[group.indicatorStatus]
         return (
           <div key={group.key}>
-            <StatusGroupContextMenu
-              allExpanded={allWorktreesExpanded}
-              onToggleAll={toggleAllWorktrees}
-            >
-              <div className="flex items-center gap-1.5 pl-3 py-0.5 text-2xs uppercase tracking-wide text-muted-foreground">
-                <StatusIndicator
-                  status={groupConfig.indicatorStatus}
-                  shape={groupConfig.indicatorShape}
-                  label={group.title}
-                  className="h-1.5 w-1.5 shrink-0"
-                />
-                <span>{group.title}</span>
-                <span className="text-muted-foreground">
-                  {group.rows.filter(row => !row.hidden).length}
-                </span>
-              </div>
-            </StatusGroupContextMenu>
+            {!flat && (
+              <StatusGroupContextMenu
+                allExpanded={allWorktreesExpanded}
+                onToggleAll={toggleAllWorktrees}
+              >
+                <div className="flex items-center gap-1.5 pl-3 py-0.5 text-2xs uppercase tracking-wide text-muted-foreground">
+                  <StatusIndicator
+                    status={groupConfig.indicatorStatus}
+                    shape={groupConfig.indicatorShape}
+                    label={group.title}
+                    className="h-1.5 w-1.5 shrink-0"
+                  />
+                  <span>{group.title}</span>
+                  <span className="text-muted-foreground">
+                    {group.rows.filter(row => !row.hidden).length}
+                  </span>
+                </div>
+              </StatusGroupContextMenu>
+            )}
             {group.rows.map(row => {
               if (row.hidden) return null
               const card = row.item
@@ -389,6 +397,7 @@ export const WorktreeItem = memo(function WorktreeItem({
   worktree,
   projectId,
   defaultBranch,
+  chatsOnly = false,
 }: WorktreeItemProps) {
   const isMobile = useIsMobile()
   const selectedWorktreeId = useProjectsStore(state => state.selectedWorktreeId)
@@ -667,9 +676,23 @@ export const WorktreeItem = memo(function WorktreeItem({
           })
         )
       }, 50)
+      closeLeftSidebarOnMobile()
     },
     [projectId, worktree.id, worktree.path, selectProject, selectWorktree]
   )
+
+  const handleNewChat = () => {
+    selectProject(projectId)
+    selectWorktree(worktree.id)
+    useChatStore.getState().clearActiveWorktree()
+    closeLeftSidebarOnMobile()
+    useUIStore.getState().openNewSessionModeModal({
+      worktreeId: worktree.id,
+      worktreePath: worktree.path,
+      origin: 'canvas',
+      intent: 'default',
+    })
+  }
 
   // Responsive padding based on sidebar width
   const sidebarWidth = useSidebarWidth()
@@ -892,173 +915,175 @@ export const WorktreeItem = memo(function WorktreeItem({
 
   return (
     <div>
-      <WorktreeContextMenu actions={menuActions} serverId={worktree.serverId}>
-        <div
-          role="button"
-          tabIndex={0}
-          className={cn(
-            'group relative flex cursor-pointer items-center gap-1.5 py-1.5 pr-2 overflow-hidden transition-colors duration-150',
-            isNarrowSidebar ? 'pl-4' : 'pl-7',
-            // A fixed slot for ⋯ so badges never move or hide (#912)
-            'pr-8',
-            isDetailed && 'flex-wrap gap-y-0.5',
-            isSelected
-              ? 'bg-primary/10 text-foreground before:absolute before:left-0 before:top-0 before:h-full before:w-[3px] before:bg-primary'
-              : 'text-muted-foreground hover:text-foreground hover:bg-accent/50'
-          )}
-          onClick={handleClick}
-          onPointerEnter={() => worktreeHover.start(undefined)}
-          onPointerLeave={worktreeHover.cancel}
-          onKeyDown={e => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault()
-              handleClick()
-            }
-          }}
-          {...middleClickClose(handleWorktreeMiddleClose)}
-          onDoubleClick={handleDoubleClick}
-        >
-          {/* Chat status indicator (spinner/dot) */}
-          <StatusIndicator status={indicatorStatus} className="h-2 w-2" />
+      {!chatsOnly && (
+        <WorktreeContextMenu actions={menuActions} serverId={worktree.serverId}>
+          <div
+            role="button"
+            tabIndex={0}
+            className={cn(
+              'group relative flex cursor-pointer items-center gap-1.5 py-1.5 pr-2 overflow-hidden transition-colors duration-150',
+              isNarrowSidebar ? 'pl-4' : 'pl-7',
+              // A fixed slot for ⋯ so badges never move or hide (#912)
+              'pr-8',
+              isDetailed && 'flex-wrap gap-y-0.5',
+              isSelected
+                ? 'bg-primary/10 text-foreground before:absolute before:left-0 before:top-0 before:h-full before:w-[3px] before:bg-primary'
+                : 'text-muted-foreground hover:text-foreground hover:bg-accent/50'
+            )}
+            onClick={handleClick}
+            onPointerEnter={() => worktreeHover.start(undefined)}
+            onPointerLeave={worktreeHover.cancel}
+            onKeyDown={e => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                handleClick()
+              }
+            }}
+            {...middleClickClose(handleWorktreeMiddleClose)}
+            onDoubleClick={handleDoubleClick}
+          >
+            {/* Chat status indicator (spinner/dot) */}
+            <StatusIndicator status={indicatorStatus} className="h-2 w-2" />
 
-          {/* Workspace name - editable on double-click */}
-          {isEditing ? (
-            <input
-              ref={inputRef}
-              type="text"
-              aria-label="Worktree name"
-              value={editValue}
-              onChange={e => setEditValue(e.target.value)}
-              onKeyDown={handleKeyDown}
-              onBlur={handleBlur}
-              onClick={e => e.stopPropagation()}
-              className="flex-1 bg-transparent text-base outline-none ring-1 ring-ring rounded px-1 md:text-sm"
-            />
-          ) : (
-            <span
-              className={cn(
-                'flex flex-1 items-center gap-0.5 truncate text-sm',
-                isBase && 'font-medium'
-              )}
-            >
-              <MiddleTruncate text={worktree.name} />
-              {/* Chevron for expand/collapse sessions */}
-              <button
-                type="button"
-                aria-label={
-                  isExpanded ? 'Collapse sessions' : 'Expand sessions'
-                }
-                className="flex size-4 shrink-0 items-center justify-center rounded opacity-0 transition-opacity group-hover:opacity-50 hover:!opacity-100 hover:bg-accent-foreground/10"
-                onClick={handleChevronClick}
+            {/* Workspace name - editable on double-click */}
+            {isEditing ? (
+              <input
+                ref={inputRef}
+                type="text"
+                aria-label="Worktree name"
+                value={editValue}
+                onChange={e => setEditValue(e.target.value)}
+                onKeyDown={handleKeyDown}
+                onBlur={handleBlur}
+                onClick={e => e.stopPropagation()}
+                className="flex-1 bg-transparent text-base outline-none ring-1 ring-ring rounded px-1 md:text-sm"
+              />
+            ) : (
+              <span
+                className={cn(
+                  'flex flex-1 items-center gap-0.5 truncate text-sm',
+                  isBase && 'font-medium'
+                )}
               >
-                <DisclosureChevron open={isExpanded} className="size-3" />
-              </button>
-              {/* Left of the sync/diff badges so it does not move them on hover (#912) */}
-              {showStatusBadges && (
-                <CollapsedCountBadge
-                  count={sessionsData?.sessions.length ?? 0}
-                  label="sessions"
-                  isExpanded={isExpanded}
-                />
-              )}
-            </span>
-          )}
-
-          {/* Sync / Pull / Push badges */}
-          {showStatusBadges && (behindCount > 0 || pushCount > 0) && (
-            <Tooltip>
-              <TooltipTrigger asChild>
+                <MiddleTruncate text={worktree.name} />
+                {/* Chevron for expand/collapse sessions */}
                 <button
                   type="button"
-                  onClick={handleSync}
-                  className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  aria-label={
+                    isExpanded ? 'Collapse sessions' : 'Expand sessions'
+                  }
+                  className="flex size-4 shrink-0 items-center justify-center rounded opacity-0 transition-opacity group-hover:opacity-50 hover:!opacity-100 hover:bg-accent-foreground/10"
+                  onClick={handleChevronClick}
                 >
-                  <span className="flex items-center gap-0.5">
-                    <ArrowDownUp className="h-3 w-3" />
-                    {behindCount > 0 && pushCount > 0
-                      ? `${behindCount}/${pushCount}`
-                      : behindCount > 0
-                        ? behindCount
-                        : pushCount}
-                  </span>
+                  <DisclosureChevron open={isExpanded} className="size-3" />
                 </button>
-              </TooltipTrigger>
-              <TooltipContent>
-                {(() => {
-                  const parts: string[] = []
-                  if (behindCount > 0) {
-                    parts.push(
-                      `pull ${behindCount} commit${behindCount > 1 ? 's' : ''}`
-                    )
-                  }
-                  if (pushCount > 0) {
-                    parts.push(
-                      `push ${pushCount} commit${pushCount > 1 ? 's' : ''}`
-                    )
-                  }
-                  return `Sync: ${parts.join(', ')}`
-                })()}
-              </TooltipContent>
-            </Tooltip>
-          )}
+                {/* Left of the sync/diff badges so it does not move them on hover (#912) */}
+                {showStatusBadges && (
+                  <CollapsedCountBadge
+                    count={sessionsData?.sessions.length ?? 0}
+                    label="sessions"
+                    isExpanded={isExpanded}
+                  />
+                )}
+              </span>
+            )}
 
-          {/* Uncommitted changes */}
-          {showStatusBadges && hasUncommitted && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="inline-flex shrink-0 items-center gap-0.5 text-2xs font-medium">
-                  <span className="text-success">+{uncommittedAdded}</span>
-                  <span className="text-muted-foreground">/</span>
-                  <span className="text-destructive">
-                    -{uncommittedRemoved}
+            {/* Sync / Pull / Push badges */}
+            {showStatusBadges && (behindCount > 0 || pushCount > 0) && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={handleSync}
+                    className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  >
+                    <span className="flex items-center gap-0.5">
+                      <ArrowDownUp className="h-3 w-3" />
+                      {behindCount > 0 && pushCount > 0
+                        ? `${behindCount}/${pushCount}`
+                        : behindCount > 0
+                          ? behindCount
+                          : pushCount}
+                    </span>
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {(() => {
+                    const parts: string[] = []
+                    if (behindCount > 0) {
+                      parts.push(
+                        `pull ${behindCount} commit${behindCount > 1 ? 's' : ''}`
+                      )
+                    }
+                    if (pushCount > 0) {
+                      parts.push(
+                        `push ${pushCount} commit${pushCount > 1 ? 's' : ''}`
+                      )
+                    }
+                    return `Sync: ${parts.join(', ')}`
+                  })()}
+                </TooltipContent>
+              </Tooltip>
+            )}
+
+            {/* Uncommitted changes */}
+            {showStatusBadges && hasUncommitted && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex shrink-0 items-center gap-0.5 text-2xs font-medium">
+                    <span className="text-success">+{uncommittedAdded}</span>
+                    <span className="text-muted-foreground">/</span>
+                    <span className="text-destructive">
+                      -{uncommittedRemoved}
+                    </span>
                   </span>
-                </span>
-              </TooltipTrigger>
-              <TooltipContent>{`Uncommitted: +${uncommittedAdded}/-${uncommittedRemoved} lines`}</TooltipContent>
-            </Tooltip>
-          )}
+                </TooltipTrigger>
+                <TooltipContent>{`Uncommitted: +${uncommittedAdded}/-${uncommittedRemoved} lines`}</TooltipContent>
+              </Tooltip>
+            )}
 
-          {/* Detailed view: indented past the status dot to align with the name */}
-          {isDetailed && (
-            <span className="flex min-w-0 basis-full items-center gap-2 pl-3.5 text-2xs text-muted-foreground">
-              {/* Most worktrees are named after their branch; repeating it is noise */}
-              {worktree.branch !== worktree.name && (
-                <span className="flex min-w-0 items-center gap-1">
-                  <GitBranch className="size-3 shrink-0" />
-                  <span className="min-w-0 truncate">{worktree.branch}</span>
-                </span>
-              )}
-              {worktree.pr_number != null && (
-                <span className="flex shrink-0 items-center gap-0.5">
-                  <GitPullRequestArrow className="size-3" />#
-                  {worktree.pr_number}
-                </span>
-              )}
-              {sessionsData && (
-                <span
-                  className="flex shrink-0 items-center gap-0.5 tabular-nums"
-                  aria-label={`${sessionsData.sessions.length} sessions`}
-                >
-                  <MessageCircle className="size-3" />
-                  {sessionsData.sessions.length}
-                </span>
-              )}
-            </span>
-          )}
+            {/* Detailed view: indented past the status dot to align with the name */}
+            {isDetailed && (
+              <span className="flex min-w-0 basis-full items-center gap-2 pl-3.5 text-2xs text-muted-foreground">
+                {/* Most worktrees are named after their branch; repeating it is noise */}
+                {worktree.branch !== worktree.name && (
+                  <span className="flex min-w-0 items-center gap-1">
+                    <GitBranch className="size-3 shrink-0" />
+                    <span className="min-w-0 truncate">{worktree.branch}</span>
+                  </span>
+                )}
+                {worktree.pr_number != null && (
+                  <span className="flex shrink-0 items-center gap-0.5">
+                    <GitPullRequestArrow className="size-3" />#
+                    {worktree.pr_number}
+                  </span>
+                )}
+                {sessionsData && (
+                  <span
+                    className="flex shrink-0 items-center gap-0.5 tabular-nums"
+                    aria-label={`${sessionsData.sessions.length} sessions`}
+                  >
+                    <MessageCircle className="size-3" />
+                    {sessionsData.sessions.length}
+                  </span>
+                )}
+              </span>
+            )}
 
-          <RowOptionsMenu
-            label="Worktree options"
-            isMobile={isMobile}
-            contentClassName="w-48"
-          >
-            <WorktreeMenuItems
-              ui={dropdownMenuPrimitives}
-              actions={menuActions}
-              serverId={worktree.serverId}
-            />
-          </RowOptionsMenu>
-        </div>
-      </WorktreeContextMenu>
+            <RowOptionsMenu
+              label="Worktree options"
+              isMobile={isMobile}
+              contentClassName="w-48"
+            >
+              <WorktreeMenuItems
+                ui={dropdownMenuPrimitives}
+                actions={menuActions}
+                serverId={worktree.serverId}
+              />
+            </RowOptionsMenu>
+          </div>
+        </WorktreeContextMenu>
+      )}
 
       <DeleteWorktreeDialog
         open={menuActions.showDeleteConfirm}
@@ -1069,7 +1094,7 @@ export const WorktreeItem = memo(function WorktreeItem({
 
       {/* Expandable session list grouped by status. Only mounted while
           expanded so collapsed rows skip the live card-status subscriptions. */}
-      {isExpanded && sessionList && (
+      {(chatsOnly || isExpanded) && sessionList && (
         <WorktreeSessionList
           projectId={projectId}
           worktreeId={worktree.id}
@@ -1077,9 +1102,21 @@ export const WorktreeItem = memo(function WorktreeItem({
           sessions={sessionList}
           isSelected={isSelected}
           isNarrowSidebar={isNarrowSidebar}
+          flat={chatsOnly}
           onSessionSelect={handleSessionSelect}
           onSessionRemove={handleSessionRemove}
         />
+      )}
+
+      {chatsOnly && (
+        <button
+          type="button"
+          className="flex w-full items-center gap-1.5 py-1 pl-5 text-left text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+          onClick={handleNewChat}
+        >
+          <Plus className="size-3 shrink-0" />
+          New chat
+        </button>
       )}
 
       <CloseWorktreeDialog

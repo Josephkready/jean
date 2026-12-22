@@ -721,6 +721,8 @@ MainWindow (Top-level orchestrator)
 
 **ProjectCanvasView** (`src/components/dashboard/ProjectCanvasView.tsx`) shows sessions across all worktrees in a project, grouped by worktree with section headers. Sessions are opened via `SessionChatModal` overlay.
 
+A project ("space") opens straight into its chat: the last used worktree, else the base session (`src/lib/space-chat.ts`). The worktree list only shows while `projects-store.worktreesPageProjectId` is that project, set by the sidebar project menu > Worktrees. The sidebar lists the base session's chats directly under the project; extra worktrees keep their own row.
+
 Shared infrastructure in `src/components/chat/`:
 
 - `session-card-utils.tsx` - `computeSessionCardData()` and `SessionCardData` type

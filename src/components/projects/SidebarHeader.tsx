@@ -2,7 +2,6 @@ import type { ReactNode } from 'react'
 import {
   ChevronsDownUp,
   FolderPlus,
-  GitBranch,
   MessageSquarePlus,
   MoreHorizontal,
   Plus,
@@ -106,7 +105,6 @@ export function SidebarHeader({
   const recentOptions = useProjectsStore(state => state.recentViewOptions)
   const hasProject = useProjectsStore(state => !!state.selectedProjectId)
   const newSessionShortcut = shortcutOf('new_session')
-  const newWorktreeShortcut = shortcutOf('new_worktree')
 
   return (
     <div
@@ -133,7 +131,7 @@ export function SidebarHeader({
         </button>
       </HeaderTooltip>
       <DropdownMenu>
-        <HeaderTooltip label="New session" shortcut={newSessionShortcut}>
+        <HeaderTooltip label="New chat" shortcut={newSessionShortcut}>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
@@ -157,21 +155,9 @@ export function SidebarHeader({
             }}
           >
             <MessageSquarePlus />
-            New session
+            New chat
             {newSessionShortcut && (
               <DropdownMenuShortcut>{newSessionShortcut}</DropdownMenuShortcut>
-            )}
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={!hasProject}
-            onSelect={() =>
-              window.dispatchEvent(new CustomEvent('create-new-worktree'))
-            }
-          >
-            <GitBranch />
-            New worktree
-            {newWorktreeShortcut && (
-              <DropdownMenuShortcut>{newWorktreeShortcut}</DropdownMenuShortcut>
             )}
           </DropdownMenuItem>
           <DropdownMenuSeparator />

@@ -1,4 +1,5 @@
 import { Kbd } from '@/components/ui/kbd'
+import { logger } from '@/lib/logger'
 import { createPortal } from 'react-dom'
 import {
   TITLEBAR_ACTIONS_SLOT_ID,
@@ -127,6 +128,7 @@ import { useProjectsStore } from '@/store/projects-store'
 import { useUIStore } from '@/store/ui-store'
 import { useTerminalStore } from '@/store/terminal-store'
 import { isBaseSession, type Project, type Worktree } from '@/types/projects'
+import { resolveSpaceWorktree } from '@/lib/space-chat'
 import { getEditorLabel, getTerminalLabel } from '@/types/preferences'
 import type { LabelData, Session, WorktreeSessions } from '@/types/chat'
 import { countUnreadFailedWorkflowRuns } from '@/components/shared/workflow-run-utils'
@@ -1285,10 +1287,18 @@ export function ProjectCanvasView({
     worktreeId: string
     worktreePath: string
   } | null>(null)
+  // A space opens straight into its chat. Its worktree list only shows when
+  // the user asks for it (project menu > Worktrees); servers never have one.
+  const isServer = !!project.server
+  const worktreesPageOpen = useProjectsStore(
+    state => state.worktreesPageProjectId === projectId
+  )
+  const chatOnly = isServer || !worktreesPageOpen
   const zenMode = useUIStore(state => state.zenMode)
   // Desktop: the project header (name, menu, search, new worktree) lives in
   // the window title bar. The open session view uses the title bar instead.
-  const titleBarEnabled = !isMobile && !zenMode && !selectedWorktreeModal
+  const titleBarEnabled =
+    !isMobile && !zenMode && !selectedWorktreeModal && !chatOnly
   const projectMenuSlot = useTitleBarSlot(
     TITLEBAR_PROJECT_MENU_SLOT_ID,
     titleBarEnabled
@@ -1611,6 +1621,50 @@ export function ProjectCanvasView({
     }
   }, [flatCards, selectedIndex, searchQuery, activeFilterTab])
 
+  // Asking for the worktree list closes the chat that covers it.
+  useEffect(() => {
+    if (worktreesPageOpen) setSelectedWorktreeModal(null)
+  }, [worktreesPageOpen])
+
+  // Without a worktree list, always show a chat. Runs before the auto-open
+  // effect below, so an explicitly requested session wins.
+  const { mutate: createBaseSessionForChat } = createBaseSession
+  const baseSessionRequestedRef = useRef(false)
+  // react-doctor-disable-next-line react-doctor/no-effect-chain -- reacts to project data loading and the modal closing; no local event handler owns this
+  useEffect(() => {
+    if (!chatOnly || selectedWorktreeModal || worktreesLoading) return
+    const target = resolveSpaceWorktree(
+      readyWorktrees,
+      useChatStore.getState().lastOpenedPerProject[projectId]?.worktreeId
+    )
+    if (target) {
+      openWorktreeModal(target.id, target.path)
+      return
+    }
+    if (isServer || baseSessionRequestedRef.current) return
+    baseSessionRequestedRef.current = true
+    // The mutation opens the new base session. If it fails, the worktree list
+    // is the only useful screen left.
+    createBaseSessionForChat(projectId, {
+      onError: error => {
+        logger.warn(
+          `Base session creation failed for project ${projectId}; falling back to the worktrees page`,
+          { error }
+        )
+        useProjectsStore.getState().openWorktreesPage(projectId)
+      },
+    })
+  }, [
+    chatOnly,
+    isServer,
+    selectedWorktreeModal,
+    worktreesLoading,
+    readyWorktrees,
+    projectId,
+    openWorktreeModal,
+    createBaseSessionForChat,
+  ])
+
   // Auto-open session modal for newly created worktrees / unread-session clicks
   useEffect(() => {
     const currentSessions = sessionsByWorktreeIdRef.current
@@ -1704,15 +1758,6 @@ export function ProjectCanvasView({
     flatCards,
     openWorktreeModal,
   ])
-
-  // A server has no worktree list: always show its base session chat.
-  const isServer = !!project.server
-  // react-doctor-disable-next-line react-doctor/no-effect-chain -- reacts to server project data loading and the modal closing; no local event handler owns this
-  useEffect(() => {
-    if (!isServer || selectedWorktreeModal) return
-    const base = readyWorktrees.find(isBaseSession)
-    if (base) openWorktreeModal(base.id, base.path)
-  }, [isServer, selectedWorktreeModal, readyWorktrees, openWorktreeModal])
 
   // Auto-select session when dashboard opens. Reopens the last opened session
   // of this project in the modal; otherwise only selects a card visually.
@@ -1827,7 +1872,8 @@ export function ProjectCanvasView({
         .registerWorktreePath(targetCard.worktreeId, targetCard.worktreePath)
 
       // Auto-open SessionChatModal for the last opened session
-      if (shouldAutoOpenModal && !suppressRestoreAutoOpen) {
+      // (not over a worktree list the user asked for)
+      if (shouldAutoOpenModal && !suppressRestoreAutoOpen && chatOnly) {
         const isLastOpenedWorktree =
           !!lastOpened && targetCard.worktreeId === lastOpened.worktreeId
         const sessionIdToOpen = isLastOpenedWorktree
@@ -1850,6 +1896,7 @@ export function ProjectCanvasView({
     selectedWorktreeModal,
     projectId,
     openWorktreeModal,
+    chatOnly,
   ])
 
   // Handle clicking on a worktree row - open modal
@@ -2940,7 +2987,17 @@ export function ProjectCanvasView({
           <ThreadDetailsButton worktreeId={null} />,
           threadDetailsSlot
         )}
-      <div className="flex-1 flex flex-col overflow-auto">
+      {chatOnly && !isServer && !sessionModalOpen && (
+        <div className="flex flex-1 items-center justify-center">
+          <Spinner className="h-6 w-6" />
+        </div>
+      )}
+      <div
+        className={cn(
+          'flex-1 flex flex-col overflow-auto',
+          chatOnly && (!isServer || sessionModalOpen) && 'hidden'
+        )}
+      >
         {/* Header and filters - sticky together over content */}
         <div className="sticky top-0 z-10 bg-background/60 backdrop-blur-md">
           {projectMenuSlot &&
@@ -3451,6 +3508,7 @@ export function ProjectCanvasView({
             worktree={selectedModalWorktree}
             project={project ?? null}
             isOpen={sessionModalOpen}
+            hasWorktreeList={!chatOnly}
             onClose={handleCloseSessionModal}
             onRequestCloseWorktree={handleRequestCloseModalWorktree}
           />

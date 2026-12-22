@@ -39,7 +39,7 @@ env -i HOME=$SB/home PATH=/usr/bin:/bin JEAN_HEADLESS=1 JEAN_HOST=127.0.0.1 \
   <jean-server binary> --headless &
 
 node scripts/measure-pwa-load.mjs --url http://127.0.0.1:28591/ \
-  --project jean --row "Base Session" --runs 5 --json /tmp/result.json
+  --project jean --runs 5 --json /tmp/result.json
 ```
 
 Stop the sandbox by its own PID (and the `codex app-server` it starts); never

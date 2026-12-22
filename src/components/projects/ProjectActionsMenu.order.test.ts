@@ -29,21 +29,9 @@ describe('project action menus', () => {
     expectProjectActionOrder(menu, '<DropdownMenuSeparator />')
   })
 
-  it('keeps the sidebar project menus in the same order', () => {
-    expectProjectActionOrder(
-      readSource('src/components/projects/ProjectMenuItems.tsx'),
-      '<ui.Separator />'
-    )
-  })
-
   it('opens the base session instead of closing it', () => {
-    for (const path of [
-      'src/components/dashboard/ProjectCanvasView.tsx',
-      'src/components/projects/useProjectMenuActions.ts',
-    ]) {
-      const source = readSource(path)
-      expect(source).not.toContain('closeBaseSession.mutate')
-      expect(source).toContain('createBaseSession.mutate')
-    }
+    const source = readSource('src/components/dashboard/ProjectCanvasView.tsx')
+    expect(source).not.toContain('closeBaseSession.mutate')
+    expect(source).toContain('createBaseSession.mutate')
   })
 })

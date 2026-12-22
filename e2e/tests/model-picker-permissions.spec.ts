@@ -8,8 +8,7 @@ async function openPermissionsMenu(page: Page) {
   await page.setViewportSize({ width: 1600, height: 1000 })
   await expect(page.getByText('Test Project')).toBeVisible({ timeout: 5000 })
   await activateWorktree(page, 'fuzzy-tiger')
-  await page.getByRole('button', { name: 'New session' }).first().click()
-  await page.getByText('Jean Chat').click()
+  await page.getByRole('button', { name: 'New chat' }).first().click()
   const picker = page
     .locator('button[aria-label="Choose backend and model"]')
     .first()

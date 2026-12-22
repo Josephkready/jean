@@ -1,4 +1,4 @@
-import { test, expect } from '../fixtures/tauri-mock'
+import { test, expect, openWorktreesPage } from '../fixtures/tauri-mock'
 import { project, worktree1, worktree2 } from '../fixtures/invoke-handlers'
 import { createSession } from '../fixtures/mock-data'
 
@@ -36,9 +36,7 @@ test.describe('Worktree drag reorder', () => {
     test('aligns the base session with reorderable worktrees without showing a handle', async ({
       mockPage,
     }) => {
-      await expect(mockPage.getByText('Test Project')).toBeVisible({
-        timeout: 5000,
-      })
+      await openWorktreesPage(mockPage, 'Test Project')
 
       const baseSection = mockPage.locator(
         `[data-pdnd-worktree-scope="canvas-worktree-list"][data-pdnd-worktree-id="${baseWorktree.id}"]`
@@ -63,9 +61,7 @@ test.describe('Worktree drag reorder', () => {
     test('moves the selected canvas worktree with Meta+ArrowUp and Meta+ArrowDown', async ({
       mockPage,
     }) => {
-      await expect(mockPage.getByText('Test Project')).toBeVisible({
-        timeout: 5000,
-      })
+      await openWorktreesPage(mockPage, 'Test Project')
 
       await mockPage.keyboard.press('ArrowDown')
       await mockPage.waitForTimeout(100)
@@ -103,7 +99,9 @@ test.describe('Worktree drag reorder', () => {
       timeout: 5000,
     })
 
-    const projectsHeader = mockPage.getByRole('tab', { name: 'Workspace' })
+    const projectsHeader = mockPage.getByRole('button', {
+      name: 'Sidebar options',
+    })
     if (!(await projectsHeader.isVisible().catch(() => false))) {
       await mockPage.keyboard.press('ControlOrMeta+b')
       await mockPage.waitForTimeout(500)

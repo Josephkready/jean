@@ -61,9 +61,9 @@ describe('ProjectsSidebar header, footer and folder creation', () => {
     await user.click(screen.getByRole('button', { name: 'New' }))
     expect(
       screen.getAllByRole('menuitem').map(item => item.textContent?.trim())
-    ).toEqual(['New session', 'New worktree', 'Add project', 'Add server'])
+    ).toEqual(['New chat', 'Add project', 'Add server'])
     // No selected project and no installed backend yet
-    for (const name of ['New session', 'New worktree', 'Add project']) {
+    for (const name of ['New chat', 'Add project']) {
       expect(screen.getByRole('menuitem', { name })).toHaveAttribute(
         'data-disabled'
       )

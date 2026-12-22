@@ -26,7 +26,7 @@ test.describe('Model Selection', () => {
     await activateWorktree(mockPage, 'fuzzy-tiger')
 
     // Create a session first (model change requires an active session)
-    await mockPage.locator('button[aria-label="New session"]').click()
+    await mockPage.locator('button[aria-label="New chat"]').click()
     await mockPage.waitForTimeout(500)
 
     // Click the model selector combobox

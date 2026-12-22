@@ -22,7 +22,9 @@ test.describe('Keyboard shortcuts', () => {
     await mockPage.waitForTimeout(300)
 
     // Check if the Workspace tab appeared (sidebar panel open)
-    const projectsHeader = mockPage.getByRole('tab', { name: 'Workspace' })
+    const projectsHeader = mockPage.getByRole('button', {
+      name: 'Sidebar options',
+    })
     const sidebarVisible = await projectsHeader.isVisible().catch(() => false)
 
     if (sidebarVisible) {

@@ -237,6 +237,8 @@ interface SessionChatModalProps {
   worktree: Worktree | null
   project: Project | null
   isOpen: boolean
+  /** False when closing would only lead back to this chat. */
+  hasWorktreeList: boolean
   onClose: () => void
   onRequestCloseWorktree: () => void
 }
@@ -247,6 +249,7 @@ export const SessionChatModal = memo(function SessionChatModal({
   worktree,
   project,
   isOpen,
+  hasWorktreeList,
   onClose,
   onRequestCloseWorktree,
 }: SessionChatModalProps) {
@@ -264,9 +267,9 @@ export const SessionChatModal = memo(function SessionChatModal({
     isOpen && isNativeApp() && !isMobile && !recentShortcutsActive
   )
   // Left-edge swipe right: on mobile, go back to the worktree list. Elsewhere
-  // (tablets, or servers that have no worktree list), open the sidebar
+  // (tablets, or spaces that open straight into their chat), open the sidebar
   // without leaving the worktree.
-  const swipeGoesBack = isMobile && !isServer
+  const swipeGoesBack = isMobile && hasWorktreeList
   const swipeOpenSidebar = useCallback(() => {
     useUIStore.getState().setLeftSidebarVisible(true)
   }, [])
@@ -776,11 +779,11 @@ export const SessionChatModal = memo(function SessionChatModal({
   }, [isOpen])
 
   const handleClose = useCallback(() => {
-    // A server has no worktree list to go back to: it stays open until the
+    // Without a worktree list to go back to, the chat stays open until the
     // user picks another project or server.
-    if (isServer) return
+    if (!hasWorktreeList) return
     onClose()
-  }, [isServer, onClose])
+  }, [hasWorktreeList, onClose])
 
   const queryClient = useQueryClient()
   const tabHover = useHoverIntent((sessionId: string) => {
@@ -798,16 +801,7 @@ export const SessionChatModal = memo(function SessionChatModal({
     [renamingSessionId, worktreeId]
   )
 
-  const handleCreateSession = useCallback(() => {
-    useUIStore.getState().openNewSessionModeModal({
-      worktreeId,
-      worktreePath,
-      origin: 'modal',
-      intent: 'picker',
-    })
-  }, [worktreeId, worktreePath])
-
-  /** Mobile header: create a session with the default backend, no picker. */
+  /** Create a session of the default kind, no picker. */
   const handleCreateDefaultSession = useCallback(() => {
     useUIStore.getState().openNewSessionModeModal({
       worktreeId,
@@ -1116,11 +1110,10 @@ export const SessionChatModal = memo(function SessionChatModal({
 
   if (!isOpen || !worktreeId) return null
 
-  const titleText = isServer
+  const isSpaceChat = isServer || isBase
+  const titleText = isSpaceChat
     ? (project?.name ?? '')
-    : isBase
-      ? 'Base Session'
-      : (worktree?.name ?? 'Worktree')
+    : (worktree?.name ?? 'Worktree')
   const currentTabIndex = Math.max(
     0,
     sortedCards.findIndex(card => card.session.id === currentSessionId)
@@ -1135,7 +1128,7 @@ export const SessionChatModal = memo(function SessionChatModal({
         !isMobile && !headerInTitleBar && 'flex-1'
       )}
     >
-      {project && !isMobile && !isServer && (
+      {project && !isMobile && !isSpaceChat && (
         <span className="text-muted-foreground font-normal">
           <button
             type="button"
@@ -1155,7 +1148,10 @@ export const SessionChatModal = memo(function SessionChatModal({
           aria-haspopup="dialog"
           data-testid="mobile-session-switcher-trigger"
         >
-          <span className="min-w-0 truncate">{titleText}</span>
+          <span className="min-w-0 truncate">
+            {/* The window title already shows the project name */}
+            {isSpaceChat ? 'Chats' : titleText}
+          </span>
           {sortedCards.length > 0 && (
             <span className="shrink-0 rounded-full bg-muted px-1.5 text-2xs text-muted-foreground tabular-nums">
               {currentTabIndex + 1}/{sortedCards.length}
@@ -1358,7 +1354,7 @@ export const SessionChatModal = memo(function SessionChatModal({
                         session={currentSession}
                       />
                     )}
-                    {!isServer && (
+                    {hasWorktreeList && (
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Button
@@ -1430,7 +1426,7 @@ export const SessionChatModal = memo(function SessionChatModal({
                       data-testid="mobile-new-session"
                     >
                       <Plus className="h-3.5 w-3.5" />
-                      New session
+                      New chat
                     </Button>
                   )}
                   {!zenMode && (
@@ -1449,7 +1445,7 @@ export const SessionChatModal = memo(function SessionChatModal({
                           />
                         )}
                       </div>
-                      {!isServer && (
+                      {hasWorktreeList && (
                         <ModalCloseButton
                           onClick={handleClose}
                           className={cn(
@@ -1696,25 +1692,23 @@ export const SessionChatModal = memo(function SessionChatModal({
                 </div>
                 <ScrollBar orientation="horizontal" className="h-1" />
               </ScrollArea>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className={cn(
-                      'shrink-0 p-0',
-                      isMobile
-                        ? 'h-7 w-7 text-muted-foreground hover:text-foreground'
-                        : 'h-6 w-6'
-                    )}
-                    onClick={handleCreateSession}
-                    aria-label="New session"
-                  >
-                    <Plus className={isMobile ? 'size-4' : 'h-3 w-3'} />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>New session</TooltipContent>
-              </Tooltip>
+              {/* Mobile has the labelled button in the header */}
+              {!isMobile && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 w-6 shrink-0 p-0"
+                      onClick={handleCreateDefaultSession}
+                      aria-label="New chat"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>New chat</TooltipContent>
+                </Tooltip>
+              )}
             </div>
           )}
 
@@ -1732,7 +1726,7 @@ export const SessionChatModal = memo(function SessionChatModal({
               <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
                 <p className="text-sm text-muted-foreground">
                   {sessionsData
-                    ? 'No sessions yet. Create one to start chatting.'
+                    ? 'No chats yet. Create one to start.'
                     : 'Loading sessions…'}
                 </p>
                 {sessionsData && (
@@ -1741,10 +1735,10 @@ export const SessionChatModal = memo(function SessionChatModal({
                     variant="ghost"
                     size="sm"
                     className={raisedToolbar}
-                    onClick={handleCreateSession}
+                    onClick={handleCreateDefaultSession}
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    New session
+                    New chat
                   </Button>
                 )}
               </div>

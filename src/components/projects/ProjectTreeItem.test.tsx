@@ -5,6 +5,7 @@ import { ProjectTreeItem } from './ProjectTreeItem'
 import type { Project, Worktree } from '@/types/projects'
 import { useProjectsStore } from '@/store/projects-store'
 import { useChatStore } from '@/store/chat-store'
+import { useUIStore } from '@/store/ui-store'
 
 const mocks = vi.hoisted(() => ({
   worktrees: [] as Worktree[] | undefined,
@@ -130,7 +131,8 @@ describe('ProjectTreeItem', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('opens the project canvas without changing sidebar expansion', async () => {
+  it('selects another space without changing sidebar expansion', async () => {
+    useProjectsStore.setState({ selectedProjectId: 'project-2' })
     const user = userEvent.setup()
     render(<ProjectTreeItem project={project} />)
 
@@ -138,10 +140,34 @@ describe('ProjectTreeItem', () => {
 
     const projectsState = useProjectsStore.getState()
     expect(projectsState.selectedProjectId).toBe('project-1')
-    expect(projectsState.selectedWorktreeId).toBeNull()
     expect(projectsState.expandedProjectIds.has('project-1')).toBe(true)
     expect(useChatStore.getState().activeWorktreeId).toBeNull()
     expect(useChatStore.getState().activeWorktreePath).toBeNull()
+  })
+
+  it('returns from an extra worktree to the last chat of the space', async () => {
+    const base: Worktree = { ...worktree, id: 'base-1', session_type: 'base' }
+    mocks.worktrees = [worktree, base]
+    useChatStore.setState({ activeSessionIds: { 'base-1': 'chat-7' } })
+    const user = userEvent.setup()
+    render(<ProjectTreeItem project={project} />)
+
+    await user.click(screen.getByTestId('project-row-project-1'))
+
+    expect(useUIStore.getState().consumeAutoOpenSession('base-1')).toEqual({
+      shouldOpen: true,
+      sessionId: 'chat-7',
+    })
+  })
+
+  it('leaves the worktree list when the space is tapped', async () => {
+    useProjectsStore.getState().openWorktreesPage('project-1')
+    const user = userEvent.setup()
+    render(<ProjectTreeItem project={project} />)
+
+    await user.click(screen.getByTestId('project-row-project-1'))
+
+    expect(useProjectsStore.getState().worktreesPageProjectId).toBeNull()
   })
 
   it('toggles sidebar worktrees only from the chevron', async () => {
@@ -170,77 +196,6 @@ describe('ProjectTreeItem', () => {
     expect(
       screen.getByRole('button', { name: 'Expand project' })
     ).toBeInTheDocument()
-  })
-
-  it('uses the project summary count without loading collapsed workspaces', () => {
-    mocks.worktrees = undefined
-    useProjectsStore.setState({
-      selectedProjectId: null,
-      selectedWorktreeId: null,
-      expandedProjectIds: new Set(),
-    })
-
-    render(<ProjectTreeItem project={{ ...project, worktree_count: 3 }} />)
-
-    expect(mocks.worktreeQueryOptions.at(-1)).toEqual({ enabled: false })
-    expect(
-      screen.getByRole('status', { name: '3 workspaces' })
-    ).toHaveTextContent('3')
-  })
-
-  it('prefers loaded worktrees over a stale project summary count', () => {
-    mocks.worktrees = []
-    useProjectsStore.setState({
-      selectedProjectId: null,
-      selectedWorktreeId: null,
-      expandedProjectIds: new Set(),
-    })
-
-    render(<ProjectTreeItem project={{ ...project, worktree_count: 2 }} />)
-
-    expect(
-      screen.queryByRole('status', { name: '2 workspaces' })
-    ).not.toBeInTheDocument()
-  })
-
-  // #912: a badge after the sync control pushed it left when it appeared.
-  it('places the workspace count before the base sync control', () => {
-    mocks.worktrees = [{ ...worktree, cached_base_branch_behind_count: 4 }]
-    useProjectsStore.setState({
-      selectedProjectId: null,
-      selectedWorktreeId: null,
-      expandedProjectIds: new Set(),
-    })
-
-    render(<ProjectTreeItem project={project} />)
-
-    const count = screen.getByRole('status', { name: '1 workspace' })
-    const sync = screen.getByRole('button', { name: '4' })
-    expect(
-      count.compareDocumentPosition(sync) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy()
-  })
-
-  it('hides the count when workspaces are shown', () => {
-    render(<ProjectTreeItem project={{ ...project, worktree_count: 1 }} />)
-
-    expect(
-      screen.queryByRole('status', { name: '1 workspace' })
-    ).not.toBeInTheDocument()
-    expect(screen.getByTestId('worktree-list')).toBeInTheDocument()
-  })
-
-  it('opens project canvas when the project has no worktrees', async () => {
-    mocks.worktrees = []
-    const user = userEvent.setup()
-    render(<ProjectTreeItem project={project} />)
-
-    await user.click(screen.getByTestId('project-row-project-1'))
-
-    expect(useProjectsStore.getState().selectedProjectId).toBe('project-1')
-    expect(useProjectsStore.getState().selectedWorktreeId).toBeNull()
-    expect(useChatStore.getState().activeWorktreeId).toBeNull()
-    expect(useChatStore.getState().activeWorktreePath).toBeNull()
   })
 
   it('starts inline rename on double-click and renames on Enter', async () => {
