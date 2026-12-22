@@ -32,7 +32,14 @@ interface BackendProbeOptions {
   include?: CliBackend | null
 }
 
-/** Decides which backends to probe. While preferences load, none are. */
+/** Defaults probed while preferences load, so their CLI checks start in parallel with the preferences request. */
+const EAGER_PROBE_BACKENDS = new Set<CliBackend>([
+  'claude',
+  'codex',
+  'antigravity',
+])
+
+/** Decides which backends to probe. While preferences load, only the eager defaults are probed. */
 function useBackendProbeGate({
   enabled = true,
   serverId,
@@ -52,7 +59,9 @@ function useBackendProbeGate({
   return {
     isActive,
     waiting: enabled && waiting,
-    probe: (backend: CliBackend) => enabled && isActive(backend),
+    probe: (backend: CliBackend) =>
+      enabled &&
+      (waiting ? EAGER_PROBE_BACKENDS.has(backend) : isActive(backend)),
   }
 }
 

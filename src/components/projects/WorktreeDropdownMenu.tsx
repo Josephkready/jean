@@ -204,7 +204,7 @@ export function WorktreeDropdownMenu({
     projectId,
     undefined,
     {
-      enabled: !isServer && isGitHubAuthenticated && !isGitlab,
+      enabled: menuOpen && !isServer && isGitHubAuthenticated && !isGitlab,
       staleTime: BADGE_STALE_TIME,
     }
   )
@@ -228,7 +228,6 @@ export function WorktreeDropdownMenu({
   )
   const hasDiff = uncommittedAdded > 0 || uncommittedRemoved > 0
   const hasBranchDiff = branchDiffAdded > 0 || branchDiffRemoved > 0
-  const showMobileGitHubItems = isMobile
   // Header diff badges hide when the tree is clean, so keep a menu entry to
   // the Git changes view on mobile/web access.
   const showGitItem =
@@ -548,7 +547,7 @@ export function WorktreeDropdownMenu({
                   </DropdownMenuItem>
                 )}
 
-                {!isGitlab && (showMobileGitHubItems || securityCount > 0) && (
+                {!isGitlab && (
                   <DropdownMenuItem onClick={handleOpenSecurity}>
                     <ShieldAlert className="mr-2 h-4 w-4 text-warning" />
                     {securityCount > 0
