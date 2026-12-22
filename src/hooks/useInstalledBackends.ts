@@ -19,7 +19,42 @@ import {
 } from '@/services/antigravity-cli'
 import { useMuseCliStatus, useMuseCliAuth } from '@/services/muse-cli'
 import { useDevinCliStatus, useDevinCliAuth } from '@/services/devin-cli'
+import { usePreferences } from '@/services/preferences'
+import { resolveActiveBackends } from '@/lib/active-backends'
 import type { CliBackend } from '@/types/preferences'
+
+interface BackendProbeOptions {
+  enabled?: boolean
+  serverId?: string
+  /** Probe every backend, also the ones hidden in Settings. */
+  all?: boolean
+  /** Backend of the open session: probed even when hidden. */
+  include?: CliBackend | null
+}
+
+/** Decides which backends to probe. While preferences load, none are. */
+function useBackendProbeGate({
+  enabled = true,
+  serverId,
+  all = false,
+  include,
+}: BackendProbeOptions) {
+  const { data: preferences, isLoading } = usePreferences(serverId)
+  const active = useMemo(
+    () => (all ? null : resolveActiveBackends(preferences, include)),
+    [all, include, preferences]
+  )
+  const waiting = !all && isLoading
+  const isActive = useCallback(
+    (backend: CliBackend) => !waiting && (!active || active.has(backend)),
+    [active, waiting]
+  )
+  return {
+    isActive,
+    waiting: enabled && waiting,
+    probe: (backend: CliBackend) => enabled && isActive(backend),
+  }
+}
 
 /**
  * Backend is usable for chat/sends when installed and not known-unauthenticated.
@@ -57,39 +92,49 @@ function resolvedAuth(
  * and shown in backend settings — hiding unauthenticated backends made defaults
  * and model pickers look broken when auth probes false-negative (issue #627/#649).
  */
-export function useInstalledBackends(options?: {
-  enabled?: boolean
-  serverId?: string
-}) {
-  const enabled = options?.enabled ?? true
-  const serverId = options?.serverId
-  const claude = useClaudeCliStatus({ enabled, serverId })
-  const codex = useCodexCliStatus({ enabled, serverId })
-  const opencode = useOpencodeCliStatus({ enabled, serverId })
-  const cursor = useCursorCliStatus({ enabled, serverId })
-  const pi = usePiCliStatus({ enabled, serverId })
-  const commandcode = useCommandCodeCliStatus({ enabled, serverId })
-  const grok = useGrokCliStatus({ enabled, serverId })
-  const kimi = useKimiCliStatus({ enabled, serverId })
-  const antigravity = useAntigravityCliStatus({ enabled, serverId })
-  const muse = useMuseCliStatus({ enabled, serverId })
-  const devin = useDevinCliStatus({ enabled, serverId })
+export function useInstalledBackends(options: BackendProbeOptions = {}) {
+  const { serverId } = options
+  const { isActive, probe, waiting } = useBackendProbeGate(options)
+  const claude = useClaudeCliStatus({ enabled: probe('claude'), serverId })
+  const codex = useCodexCliStatus({ enabled: probe('codex'), serverId })
+  const opencode = useOpencodeCliStatus({
+    enabled: probe('opencode'),
+    serverId,
+  })
+  const cursor = useCursorCliStatus({ enabled: probe('cursor'), serverId })
+  const pi = usePiCliStatus({ enabled: probe('pi'), serverId })
+  const commandcode = useCommandCodeCliStatus({
+    enabled: probe('commandcode'),
+    serverId,
+  })
+  const grok = useGrokCliStatus({ enabled: probe('grok'), serverId })
+  const kimi = useKimiCliStatus({ enabled: probe('kimi'), serverId })
+  const antigravity = useAntigravityCliStatus({
+    enabled: probe('antigravity'),
+    serverId,
+  })
+  const muse = useMuseCliStatus({ enabled: probe('muse'), serverId })
+  const devin = useDevinCliStatus({ enabled: probe('devin'), serverId })
 
   const installedBackends = useMemo(() => {
     const backends: CliBackend[] = []
-    if (claude.data?.installed) backends.push('claude')
-    if (codex.data?.installed) backends.push('codex')
-    if (opencode.data?.installed) backends.push('opencode')
-    if (cursor.data?.installed) backends.push('cursor')
-    if (pi.data?.installed) backends.push('pi')
-    if (commandcode.data?.installed) backends.push('commandcode')
-    if (grok.data?.installed) backends.push('grok')
-    if (kimi.data?.installed) backends.push('kimi')
-    if (devin.data?.installed) backends.push('devin')
-    if (antigravity.data?.installed) backends.push('antigravity')
-    if (muse.data?.installed) backends.push('muse')
+    if (claude.data?.installed && isActive('claude')) backends.push('claude')
+    if (codex.data?.installed && isActive('codex')) backends.push('codex')
+    if (opencode.data?.installed && isActive('opencode'))
+      backends.push('opencode')
+    if (cursor.data?.installed && isActive('cursor')) backends.push('cursor')
+    if (pi.data?.installed && isActive('pi')) backends.push('pi')
+    if (commandcode.data?.installed && isActive('commandcode'))
+      backends.push('commandcode')
+    if (grok.data?.installed && isActive('grok')) backends.push('grok')
+    if (kimi.data?.installed && isActive('kimi')) backends.push('kimi')
+    if (devin.data?.installed && isActive('devin')) backends.push('devin')
+    if (antigravity.data?.installed && isActive('antigravity'))
+      backends.push('antigravity')
+    if (muse.data?.installed && isActive('muse')) backends.push('muse')
     return backends
   }, [
+    isActive,
     claude.data?.installed,
     codex.data?.installed,
     opencode.data?.installed,
@@ -104,6 +149,7 @@ export function useInstalledBackends(options?: {
   ])
 
   const isLoading =
+    waiting ||
     claude.isLoading ||
     codex.isLoading ||
     opencode.isLoading ||
@@ -126,52 +172,54 @@ export function useInstalledBackends(options?: {
  * Auth status per installed backend. `undefined` means still loading / not probed.
  * Prefer this (plus `isBackendUsable`) when you need login-aware send gates.
  */
-export function useBackendAuthStatuses(options?: { enabled?: boolean }) {
-  const enabled = options?.enabled ?? true
-  const claude = useClaudeCliStatus({ enabled })
-  const codex = useCodexCliStatus({ enabled })
-  const opencode = useOpencodeCliStatus({ enabled })
-  const cursor = useCursorCliStatus({ enabled })
-  const pi = usePiCliStatus({ enabled })
-  const commandcode = useCommandCodeCliStatus({ enabled })
-  const grok = useGrokCliStatus({ enabled })
-  const kimi = useKimiCliStatus({ enabled })
-  const devin = useDevinCliStatus({ enabled })
-  const antigravity = useAntigravityCliStatus({ enabled })
-  const muse = useMuseCliStatus({ enabled })
+export function useBackendAuthStatuses(
+  options: Omit<BackendProbeOptions, 'serverId'> = {}
+) {
+  const { probe, waiting } = useBackendProbeGate(options)
+  const claude = useClaudeCliStatus({ enabled: probe('claude') })
+  const codex = useCodexCliStatus({ enabled: probe('codex') })
+  const opencode = useOpencodeCliStatus({ enabled: probe('opencode') })
+  const cursor = useCursorCliStatus({ enabled: probe('cursor') })
+  const pi = usePiCliStatus({ enabled: probe('pi') })
+  const commandcode = useCommandCodeCliStatus({ enabled: probe('commandcode') })
+  const grok = useGrokCliStatus({ enabled: probe('grok') })
+  const kimi = useKimiCliStatus({ enabled: probe('kimi') })
+  const devin = useDevinCliStatus({ enabled: probe('devin') })
+  const antigravity = useAntigravityCliStatus({ enabled: probe('antigravity') })
+  const muse = useMuseCliStatus({ enabled: probe('muse') })
 
   const claudeAuth = useClaudeCliAuth({
-    enabled: enabled && !!claude.data?.installed,
+    enabled: probe('claude') && !!claude.data?.installed,
   })
   const codexAuth = useCodexCliAuth({
-    enabled: enabled && !!codex.data?.installed,
+    enabled: probe('codex') && !!codex.data?.installed,
   })
   const opencodeAuth = useOpencodeCliAuth({
-    enabled: enabled && !!opencode.data?.installed,
+    enabled: probe('opencode') && !!opencode.data?.installed,
   })
   const cursorAuth = useCursorCliAuth({
-    enabled: enabled && !!cursor.data?.installed,
+    enabled: probe('cursor') && !!cursor.data?.installed,
   })
   const piAuth = usePiCliAuth({
-    enabled: enabled && !!pi.data?.installed,
+    enabled: probe('pi') && !!pi.data?.installed,
   })
   const commandcodeAuth = useCommandCodeCliAuth({
-    enabled: enabled && !!commandcode.data?.installed,
+    enabled: probe('commandcode') && !!commandcode.data?.installed,
   })
   const grokAuth = useGrokCliAuth({
-    enabled: enabled && !!grok.data?.installed,
+    enabled: probe('grok') && !!grok.data?.installed,
   })
   const kimiAuth = useKimiCliAuth({
-    enabled: enabled && !!kimi.data?.installed,
+    enabled: probe('kimi') && !!kimi.data?.installed,
   })
   const devinAuth = useDevinCliAuth({
-    enabled: enabled && !!devin.data?.installed,
+    enabled: probe('devin') && !!devin.data?.installed,
   })
   const antigravityAuth = useAntigravityCliAuth({
-    enabled: enabled && !!antigravity.data?.installed,
+    enabled: probe('antigravity') && !!antigravity.data?.installed,
   })
   const museAuth = useMuseCliAuth({
-    enabled: enabled && !!muse.data?.installed,
+    enabled: probe('muse') && !!muse.data?.installed,
   })
 
   const authByBackend = useMemo(() => {
@@ -221,6 +269,7 @@ export function useBackendAuthStatuses(options?: { enabled?: boolean }) {
   ])
 
   const isStatusLoading =
+    waiting ||
     claude.isLoading ||
     codex.isLoading ||
     opencode.isLoading ||

@@ -706,16 +706,32 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null)
   const highlightTimeoutRef = useRef<NodeJS.Timeout | null>(null)
 
-  const { data: availableOpencodeModels } = useAvailableOpencodeModels()
-  const { data: availableCursorModels } = useAvailableCursorModels()
-  const { data: availableCommandCodeModels } = useAvailableCommandCodeModels()
-  const { data: availablePiModels } = useAvailablePiModels()
-  const { data: availableGrokModels } = useAvailableGrokModels()
-  const { data: availableKimiModels } = useAvailableKimiModels()
-  const { data: availableAntigravityModels } = useAvailableAntigravityModels()
-  const { data: availableMuseModels } = useAvailableMuseModels()
-  const { data: modelCatalog } = useModelCatalog()
   const { installedBackends } = useInstalledBackends()
+  const { data: availableOpencodeModels } = useAvailableOpencodeModels({
+    enabled: installedBackends.includes('opencode'),
+  })
+  const { data: availableCursorModels } = useAvailableCursorModels({
+    enabled: installedBackends.includes('cursor'),
+  })
+  const { data: availableCommandCodeModels } = useAvailableCommandCodeModels({
+    enabled: installedBackends.includes('commandcode'),
+  })
+  const { data: availablePiModels } = useAvailablePiModels({
+    enabled: installedBackends.includes('pi'),
+  })
+  const { data: availableGrokModels } = useAvailableGrokModels({
+    enabled: installedBackends.includes('grok'),
+  })
+  const { data: availableKimiModels } = useAvailableKimiModels({
+    enabled: installedBackends.includes('kimi'),
+  })
+  const { data: availableAntigravityModels } = useAvailableAntigravityModels({
+    enabled: installedBackends.includes('antigravity'),
+  })
+  const { data: availableMuseModels } = useAvailableMuseModels({
+    enabled: installedBackends.includes('muse'),
+  })
+  const { data: modelCatalog } = useModelCatalog()
   const magicPromptBackends = useMemo(
     () => installedBackends.filter(backend => backend !== 'devin'),
     [installedBackends]

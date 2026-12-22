@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fileQueryKeys } from '@/services/files'
+import { skillQueries } from '@/services/skills'
 import { prefetchInputListsWhenQuiet } from './prefetch-input-lists'
 
 const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }))
@@ -41,26 +41,20 @@ describe('prefetchInputListsWhenQuiet', () => {
       'list_claude_commands',
       'list_claude_skills',
       'list_codex_skills',
-      'list_commandcode_skills',
-      'list_cursor_skills',
-      'list_grok_skills',
-      'list_opencode_skills',
-      'list_pi_skills',
       'list_plugin_skills',
-      'list_worktree_files',
     ])
   })
 
   it('does not load a list that is already cached', async () => {
     queryClient.setQueryData(
-      fileQueryKeys.worktreeFiles('/repo', { worktreeId: 'wt1' }),
+      skillQueries.claudeCommands('wt1', '/repo').queryKey,
       []
     )
 
     prefetchInputListsWhenQuiet(queryClient, 'wt1', '/repo')
     await vi.advanceTimersByTimeAsync(1_000)
 
-    expect(sent()).not.toContain('list_worktree_files')
+    expect(sent()).not.toContain('list_claude_commands')
     expect(sent()).toContain('list_claude_skills')
   })
 

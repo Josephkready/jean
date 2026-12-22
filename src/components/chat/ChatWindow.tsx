@@ -834,21 +834,35 @@ const ChatWindowContent = memo(function ChatWindowContent({
     activeWorktreeId
   )
 
+  // These lists only show in the toolbar menus. On phones they load when a
+  // menu opens; desktop shows their count in the toolbar itself.
+  const [menuContextsSessionId, setMenuContextsSessionId] = useState<
+    string | null
+  >(null)
+  const menuContextsSession =
+    !isMobile || menuContextsSessionId === activeSessionId
+      ? (activeSessionId ?? null)
+      : null
+  const handleToolbarMenuOpen = useCallback(
+    () => setMenuContextsSessionId(activeSessionId ?? null),
+    [activeSessionId]
+  )
+
   // Loaded discussion contexts for indicator
   const { data: loadedDiscussionContexts } = useLoadedDiscussionContexts(
-    activeSessionId ?? null,
+    menuContextsSession,
     activeWorktreeId
   )
 
   // Loaded security alert contexts for indicator
   const { data: loadedSecurityContexts } = useLoadedSecurityContexts(
-    activeSessionId ?? null,
+    menuContextsSession,
     activeWorktreeId
   )
 
   // Loaded advisory contexts for indicator
   const { data: loadedAdvisoryContexts } = useLoadedAdvisoryContexts(
-    activeSessionId ?? null,
+    menuContextsSession,
     activeWorktreeId
   )
 
@@ -859,15 +873,14 @@ const ChatWindowContent = memo(function ChatWindowContent({
     worktree?.project_id ?? null
   )
   const { data: loadedSentryContexts } = useLoadedSentryContexts(
-    activeSessionId ?? null,
+    menuContextsSession,
     activeWorktreeId ?? null,
     worktree?.project_id ?? null
   )
 
   // Attached saved contexts for indicator
-  const { data: attachedSavedContexts } = useAttachedSavedContexts(
-    activeSessionId ?? null
-  )
+  const { data: attachedSavedContexts } =
+    useAttachedSavedContexts(menuContextsSession)
   // Diff stats with cached fallback
   const uncommittedAdded =
     gitStatus?.uncommitted_added ?? worktree?.cached_uncommitted_added ?? 0
@@ -970,21 +983,6 @@ const ChatWindowContent = memo(function ChatWindowContent({
   const targetServerId = activeWorktreeId
     ? parseServerResourceKey(activeWorktreeId)?.serverId
     : undefined
-  const { installedBackends } = useInstalledBackends({
-    serverId: targetServerId,
-  })
-  const { data: availablePiModels } = useAvailablePiModels({
-    enabled: installedBackends.includes('pi'),
-  })
-  const availablePiModelOptions = useMemo(
-    () =>
-      availablePiModels?.map(model => ({
-        value: `pi/${model.id}`,
-        label: model.label,
-        is_default: model.is_default,
-      })),
-    [availablePiModels]
-  )
 
   // Per-session backend selection: session → zustand → project default → global default
   const zustandBackend = useChatStore(state =>
@@ -1007,6 +1005,22 @@ const ChatWindowContent = memo(function ChatWindowContent({
   // Clamp to installed+authenticated backends — no model for backends the user
   // isn't logged into (and no uninstalled ones either).
   const preferredBackend: CliBackend = modelImpliedBackend ?? resolvedBackend
+  const { installedBackends } = useInstalledBackends({
+    serverId: targetServerId,
+    include: preferredBackend,
+  })
+  const { data: availablePiModels } = useAvailablePiModels({
+    enabled: installedBackends.includes('pi'),
+  })
+  const availablePiModelOptions = useMemo(
+    () =>
+      availablePiModels?.map(model => ({
+        value: `pi/${model.id}`,
+        label: model.label,
+        is_default: model.is_default,
+      })),
+    [availablePiModels]
+  )
   const selectedBackend: CliBackend =
     installedBackends.length > 0 &&
     !installedBackends.includes(preferredBackend)
@@ -1908,6 +1922,7 @@ const ChatWindowContent = memo(function ChatWindowContent({
     mcpServersDataRef,
     enabledMcpServersRef,
     selectedBackendRef,
+    selectedBackend,
     mentionCandidatesRef,
     preferences,
     sendMessage,
@@ -3793,6 +3808,9 @@ const ChatWindowContent = memo(function ChatWindowContent({
                                         attachedSavedContexts={
                                           attachedSavedContexts ??
                                           EMPTY_SAVED_CONTEXTS
+                                        }
+                                        onToolbarMenuOpen={
+                                          handleToolbarMenuOpen
                                         }
                                         onOpenMagicModal={
                                           project?.server

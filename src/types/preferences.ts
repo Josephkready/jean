@@ -1404,6 +1404,8 @@ export interface AppPreferences {
   default_codex_provider: string | null
   /** PI custom providers mirrored into ~/.pi/agent/models.json */
   custom_pi_providers: PiProviderProfile[]
+  /** Backends offered in pickers and probed at startup (null = Jean decides) */
+  active_backends?: CliBackend[] | null
   favorite_models: string[] // Favourited model keys ("backend:model") shown at top of picker
   favorite_package_scripts?: string[] // Favourited package script keys ("project_id:script")
   /** Starred base branches for new worktrees ("project_id:branch"), shown at top of picker */
@@ -2854,6 +2856,7 @@ export const defaultPreferences: AppPreferences = {
   custom_codex_providers: [],
   default_codex_provider: null,
   custom_pi_providers: [],
+  active_backends: null,
   favorite_models: [],
   favorite_package_scripts: [],
   favorite_base_branches: [],

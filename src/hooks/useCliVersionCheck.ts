@@ -66,7 +66,7 @@ import {
 import { useUIStore } from '@/store/ui-store'
 import { latestStableUpdate } from '@/lib/version-utils'
 import { logger } from '@/lib/logger'
-import { hasBackend, updateTargetLabel } from '@/lib/environment'
+import { hasBackend, isNativeApp, updateTargetLabel } from '@/lib/environment'
 import { usePreferences } from '@/services/preferences'
 import {
   CLI_DISPLAY_NAMES,
@@ -157,7 +157,9 @@ function resolveCliInfo(
  * Should be called once in App.tsx.
  */
 export function useCliVersionCheck() {
-  const shouldCheck = hasBackend()
+  // Desktop only. In web access the server owns its CLIs, and this check would
+  // start every CLI there each time a phone opens the page.
+  const shouldCheck = isNativeApp() && hasBackend()
   const queryClient = useQueryClient()
   const { data: preferences, isLoading: preferencesLoading } = usePreferences()
   const { data: claudePathInfo } = useClaudePathDetection({

@@ -183,7 +183,7 @@ export function WorktreeDropdownMenu({
     ownerId: projectId,
   })
   const { data: alerts } = useDependabotAlerts(projectPath, projectId, 'open', {
-    enabled: !isServer && isGitHubAuthenticated && !isGitlab,
+    enabled: menuOpen && !isServer && isGitHubAuthenticated && !isGitlab,
     staleTime: BADGE_STALE_TIME,
   })
   const { data: advisories } = useRepositoryAdvisories(
@@ -191,7 +191,7 @@ export function WorktreeDropdownMenu({
     projectId,
     undefined,
     {
-      enabled: !isServer && isGitHubAuthenticated && !isGitlab,
+      enabled: menuOpen && !isServer && isGitHubAuthenticated && !isGitlab,
       staleTime: BADGE_STALE_TIME,
     }
   )

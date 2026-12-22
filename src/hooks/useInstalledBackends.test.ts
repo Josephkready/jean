@@ -46,6 +46,9 @@ function authQuery(backend: CliBackend) {
   }
 }
 
+vi.mock('@/services/preferences', () => ({
+  usePreferences: () => ({ data: undefined, isLoading: false }),
+}))
 vi.mock('@/services/claude-cli', () => ({
   useClaudeCliStatus: () => statusQuery('claude'),
   useClaudeCliAuth: () => authQuery('claude'),

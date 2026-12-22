@@ -56,6 +56,7 @@ function withFavoritesFirst(
 }
 
 interface MobileToolbarMenuProps {
+  onMenuOpen?: () => void
   isDisabled: boolean
   hasOpenPr: boolean
   hasIssueContexts: boolean
@@ -77,6 +78,7 @@ interface MobileToolbarMenuProps {
 }
 
 export function MobileToolbarMenu({
+  onMenuOpen,
   isDisabled,
   hasOpenPr,
   hasIssueContexts,
@@ -96,7 +98,11 @@ export function MobileToolbarMenu({
   handlePushClick,
 }: MobileToolbarMenuProps) {
   const isMobile = useIsMobile()
-  const [menuOpen, setMenuOpen] = useState(false)
+  const [menuOpen, setMenuOpenState] = useState(false)
+  const setMenuOpen = (open: boolean) => {
+    setMenuOpenState(open)
+    if (open) onMenuOpen?.()
+  }
   const magicColumns = useMemo(() => buildMagicColumns(hasOpenPr), [hasOpenPr])
   const { data: preferences } = usePreferences()
   const patchPreferences = usePatchPreferences()

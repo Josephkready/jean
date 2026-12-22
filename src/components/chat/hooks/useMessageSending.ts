@@ -65,6 +65,7 @@ interface UseMessageSendingParams {
   mcpServersDataRef: RefObject<McpServerInfo[] | undefined>
   enabledMcpServersRef: RefObject<string[]>
   selectedBackendRef: RefObject<CliBackend>
+  selectedBackend: CliBackend
   /** Agent chats: `@` mention candidates; undefined in project chats */
   mentionCandidatesRef?: RefObject<MentionCandidate[] | undefined>
   preferences:
@@ -140,6 +141,7 @@ export function useMessageSending({
   mcpServersDataRef,
   enabledMcpServersRef,
   selectedBackendRef,
+  selectedBackend,
   mentionCandidatesRef,
   preferences,
   sendMessage,
@@ -151,12 +153,12 @@ export function useMessageSending({
 }: UseMessageSendingParams) {
   // Installed backends for availability; auth map for login gate at send time.
   const { installedBackends, isLoading: backendsLoading } =
-    useInstalledBackends()
+    useInstalledBackends({ include: selectedBackend })
   const {
     authByBackend,
     refetchAuth,
     isLoading: authLoading,
-  } = useBackendAuthStatuses()
+  } = useBackendAuthStatuses({ include: selectedBackend })
 
   // Helper to resolve custom CLI profile name for the active provider.
   // Claude: custom_cli_profiles; Codex: custom_codex_providers (same wire field).

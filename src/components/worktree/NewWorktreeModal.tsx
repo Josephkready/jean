@@ -97,7 +97,7 @@ function NewWorktreeModalContent() {
   }, [])
 
   // Hooks
-  const data = useNewWorktreeData(searchQuery, includeClosed)
+  const data = useNewWorktreeData(searchQuery, includeClosed, activeTab)
   const targetServerId = data.selectedProject?.serverId
   const { data: preferences } = usePreferences(targetServerId)
   const { installedBackends } = useInstalledBackends({

@@ -1,6 +1,13 @@
 import { GitBranch, Rabbit, type LucideIcon } from '@/components/icons/reicon'
 import { BackendLabel, getBackendIcon } from '@/components/ui/backend-label'
 import { useInstalledBackends } from '@/hooks/useInstalledBackends'
+import { InlineField } from '@/components/preferences/InlineField'
+import { Switch } from '@/components/ui/switch'
+import {
+  getRequiredBackends,
+  resolveActiveBackends,
+} from '@/lib/active-backends'
+import { usePatchPreferences, usePreferences } from '@/services/preferences'
 import { useSettingsTargetServerId } from '@/lib/settings-target'
 import { cn } from '@/lib/utils'
 import type { PreferencePane } from '@/store/ui-store'
@@ -50,6 +57,12 @@ export function isBackendPane(pane: PreferencePane): pane is BackendPane {
   return BACKEND_PANES.includes(pane)
 }
 
+function isCliBackendPane(
+  pane: BackendPane
+): pane is (typeof CLI_BACKEND_PANES)[number] {
+  return (CLI_BACKEND_PANES as readonly BackendPane[]).includes(pane)
+}
+
 function BackendContent({ backend }: { backend: BackendPane }) {
   switch (backend) {
     case 'antigravity':
@@ -80,6 +93,41 @@ function BackendContent({ backend }: { backend: BackendPane }) {
     default:
       return <GeneralPane scope={backend} />
   }
+}
+
+/** Hidden backends are not probed at startup and do not show in pickers. */
+function BackendVisibilityField({ backend }: { backend: CliBackend }) {
+  const { data: preferences } = usePreferences(useSettingsTargetServerId())
+  const patchPreferences = usePatchPreferences()
+  if (!preferences) return null
+
+  const active = resolveActiveBackends(preferences)
+  const required = getRequiredBackends(preferences).has(backend)
+  const setVisible = (visible: boolean) => {
+    const next = new Set<CliBackend>(active ?? CLI_BACKEND_PANES)
+    if (visible) next.add(backend)
+    else next.delete(backend)
+    patchPreferences.mutate({ active_backends: [...next] })
+  }
+
+  return (
+    <InlineField
+      label="Show in model picker"
+      htmlFor={`backend-visible-${backend}`}
+      description={
+        required
+          ? 'Always on: your default backend or a Magic prompt uses it.'
+          : 'When off, Jean does not check this CLI at startup.'
+      }
+    >
+      <Switch
+        id={`backend-visible-${backend}`}
+        checked={required || !active || active.has(backend)}
+        disabled={required || patchPreferences.isPending}
+        onCheckedChange={setVisible}
+      />
+    </InlineField>
+  )
 }
 
 function BackendTab({
@@ -122,7 +170,7 @@ export function BackendsPane({
   onBackendChange: (backend: BackendPane) => void
 }) {
   const serverId = useSettingsTargetServerId()
-  const { installedBackends } = useInstalledBackends({ serverId })
+  const { installedBackends } = useInstalledBackends({ serverId, all: true })
   const installed = new Set<CliBackend>(installedBackends)
   const orderedBackends = [
     ...CLI_BACKEND_PANES.filter(id => installed.has(id)),
@@ -163,6 +211,9 @@ export function BackendsPane({
         ))}
       </div>
       <div id={`pref-pane-${backend}`} role="tabpanel" className="space-y-8">
+        {isCliBackendPane(backend) && (
+          <BackendVisibilityField backend={backend} />
+        )}
         <BackendContent backend={backend} />
       </div>
     </div>
