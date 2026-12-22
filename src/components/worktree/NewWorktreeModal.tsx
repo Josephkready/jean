@@ -16,10 +16,11 @@ import { useGlabLogin } from '@/hooks/useGlabLogin'
 import { useProjectGitProvider, providerLabels } from '@/services/git-provider'
 import {
   Dialog,
+  DialogClose,
   DialogContent,
-  DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { X } from '@/components/icons/reicon'
 import { Kbd } from '@/components/ui/kbd'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { getModifierSymbol } from '@/lib/platform'
@@ -40,7 +41,7 @@ import { BranchesTab } from './BranchesTab'
 import { LinearIssuesTab } from './LinearIssuesTab'
 import { SentryIssuesTab } from './SentryIssuesTab'
 import { GitHubDiscussionsTab } from './GitHubDiscussionsTab'
-import { IssuePreviewModal } from './IssuePreviewModal'
+import { GitHubItemPanel } from '@/components/github/GitHubItemPanel'
 
 export function NewWorktreeModal() {
   const selectedProjectId = useProjectsStore(state => state.selectedProjectId)
@@ -223,6 +224,8 @@ function NewWorktreeModalContent() {
     handleSelectLinearIssue: handlers.handleSelectLinearIssue,
     handleSelectLinearIssueAndInvestigate:
       handlers.handleSelectLinearIssueAndInvestigate,
+    filteredPlaneWorkItems: data.filteredPlaneWorkItems,
+    handleSelectPlaneWorkItem: handlers.handleSelectPlaneWorkItem,
     filteredSentryIssues: data.filteredSentryIssues,
     handleSelectSentryIssue: handlers.handleSelectSentryIssue,
     handleSelectSentryIssueAndInvestigate:
@@ -305,6 +308,7 @@ function NewWorktreeModalContent() {
         activeTab === 'security' ||
         activeTab === 'branches' ||
         activeTab === 'linear' ||
+        activeTab === 'plane' ||
         activeTab === 'sentry' ||
         activeTab === 'discussions') &&
       newWorktreeModalOpen
@@ -316,6 +320,42 @@ function NewWorktreeModalContent() {
     }
   }, [activeTab, newWorktreeModalOpen])
 
+  const investigatePicker = newWorktreeModalOpen && (
+    <div className="flex min-w-0 max-w-72 items-center gap-1.5">
+      <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+        Investigate with
+      </span>
+      <DesktopBackendModelPicker
+        triggerClassName="!flex h-6 min-w-0 max-w-full border-transparent bg-transparent px-2"
+        selectedBackend={investigationBackend}
+        selectedModel={investigationModel}
+        selectedProvider={
+          investigationBackend === 'claude' &&
+          investigationProvider !== '__anthropic__'
+            ? investigationProvider
+            : null
+        }
+        installedBackends={installedBackends}
+        customCliProfiles={preferences?.custom_cli_profiles ?? []}
+        onProviderChange={provider => {
+          setInvestigationBackend('claude')
+          setInvestigationProvider(provider)
+          setInvestigationModel(
+            provider === '__anthropic__'
+              ? resolveSelectedModelForBackend('claude', undefined, preferences)
+              : 'sonnet'
+          )
+        }}
+        onModelChange={setInvestigationModel}
+        onBackendModelChange={(backend, model) => {
+          setInvestigationBackend(backend)
+          setInvestigationModel(model)
+          if (backend !== 'claude') setInvestigationProvider('__anthropic__')
+        }}
+      />
+    </div>
+  )
+
   return (
     <>
       <Dialog
@@ -326,7 +366,8 @@ function NewWorktreeModalContent() {
         }}
       >
         <DialogContent
-          className="!w-screen !h-dvh !max-w-screen !max-h-none !rounded-none p-0 sm:!w-[calc(100vw-4rem)] sm:!max-w-[calc(100vw-4rem)] sm:!h-[85vh] sm:!rounded-lg flex flex-col overflow-hidden"
+          showCloseButton={false}
+          className="!w-screen !h-dvh !max-w-screen !max-h-none !rounded-none gap-0 p-0 sm:!w-[calc(100vw-4rem)] sm:!max-w-[calc(100vw-4rem)] sm:!h-[85vh] sm:!rounded-lg flex flex-col overflow-hidden"
           onKeyDown={handleKeyDown}
           onEscapeKeyDown={e => {
             if (previewItem || previewOpenRef.current) e.preventDefault()
@@ -341,61 +382,27 @@ function NewWorktreeModalContent() {
             if (previewItem || previewOpenRef.current) e.preventDefault()
           }}
         >
-          <DialogHeader className="px-4 pt-5 pb-2">
-            <DialogTitle>
-              New Session for {data.selectedProject?.name ?? 'Project'}
-            </DialogTitle>
-          </DialogHeader>
-
-          {/* Tabs */}
-          <SessionTabBar
-            activeTab={activeTab}
-            onTabChange={handleTabChange}
-            tabs={displayTabs}
-          />
-
-          {(activeTab === 'issues' || activeTab === 'prs') && (
-            <div className="shrink-0 border-b border-border px-3 py-2 flex items-center gap-2">
-              <span className="text-xs text-muted-foreground shrink-0">
-                Investigate with
+          <div className="flex h-10 shrink-0 items-center gap-3 border-b border-border px-3">
+            <DialogTitle className="shrink-0 text-sm font-medium max-sm:sr-only">
+              New session
+              <span className="hidden text-muted-foreground sm:inline">
+                {' '}
+                · {data.selectedProject?.name ?? 'Project'}
               </span>
-              {newWorktreeModalOpen && (
-                <DesktopBackendModelPicker
-                  triggerClassName="!flex min-w-0 flex-1 max-w-full"
-                  selectedBackend={investigationBackend}
-                  selectedModel={investigationModel}
-                  selectedProvider={
-                    investigationBackend === 'claude' &&
-                    investigationProvider !== '__anthropic__'
-                      ? investigationProvider
-                      : null
-                  }
-                  installedBackends={installedBackends}
-                  customCliProfiles={preferences?.custom_cli_profiles ?? []}
-                  onProviderChange={provider => {
-                    setInvestigationBackend('claude')
-                    setInvestigationProvider(provider)
-                    setInvestigationModel(
-                      provider === '__anthropic__'
-                        ? resolveSelectedModelForBackend(
-                            'claude',
-                            undefined,
-                            preferences
-                          )
-                        : 'sonnet'
-                    )
-                  }}
-                  onModelChange={setInvestigationModel}
-                  onBackendModelChange={(backend, model) => {
-                    setInvestigationBackend(backend)
-                    setInvestigationModel(model)
-                    if (backend !== 'claude')
-                      setInvestigationProvider('__anthropic__')
-                  }}
-                />
-              )}
-            </div>
-          )}
+            </DialogTitle>
+            <SessionTabBar
+              activeTab={activeTab}
+              onTabChange={handleTabChange}
+              tabs={displayTabs}
+              counts={{ issues: data.openIssueCount, prs: data.openPRCount }}
+            />
+            <DialogClose
+              aria-label="Close"
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <X className="size-3.5" />
+            </DialogClose>
+          </div>
 
           {/* Tab content */}
           <div className="flex-1 min-h-0 flex flex-col">
@@ -448,6 +455,8 @@ function NewWorktreeModalContent() {
                 provider={provider}
                 providerResolved={providerResolved}
                 getContextMatches={getContextMatches}
+                groups={data.issueGroups}
+                toolbarEnd={investigatePicker}
               />
             )}
 
@@ -484,6 +493,8 @@ function NewWorktreeModalContent() {
                 provider={provider}
                 providerResolved={providerResolved}
                 getContextMatches={getContextMatches}
+                groups={data.prGroups}
+                toolbarEnd={investigatePicker}
               />
             )}
 
@@ -552,6 +563,25 @@ function NewWorktreeModalContent() {
                 isBulkInvestigating={handlers.isBulkInvestigating}
                 searchInputRef={searchInputRef}
                 getContextMatches={getContextMatches}
+              />
+            )}
+
+            {activeTab === 'plane' && (
+              <LinearIssuesTab
+                provider="plane"
+                searchQuery={searchQuery}
+                setSearchQuery={setSearchQuery}
+                issues={data.filteredPlaneWorkItems}
+                isLoading={data.isLoadingPlaneWorkItems}
+                isRefetching={data.isRefetchingPlaneWorkItems}
+                isSearching={data.isSearchingPlaneWorkItems}
+                error={data.planeWorkItemsError}
+                onRefresh={() => data.refetchPlaneWorkItems()}
+                selectedIndex={selectedItemIndex}
+                setSelectedIndex={setSelectedItemIndex}
+                onSelectIssue={handlers.handleSelectPlaneWorkItem}
+                creatingFromId={handlers.creatingFromPlaneId}
+                searchInputRef={searchInputRef}
               />
             )}
 
@@ -626,9 +656,9 @@ function NewWorktreeModalContent() {
           </div>
 
           {activeTab !== 'quick' && !isMobile && (
-            <div className="shrink-0 border-t border-border px-3 py-1.5 text-xs text-muted-foreground">
+            <div className="flex h-7 shrink-0 items-center border-t border-border px-3 text-2xs text-muted-foreground">
               Hold{' '}
-              <Kbd data-web-visible className="mx-0.5 text-2xs">
+              <Kbd data-web-visible className="mx-1 py-0">
                 {getModifierSymbol()}
               </Kbd>{' '}
               to open in background
@@ -637,7 +667,7 @@ function NewWorktreeModalContent() {
         </DialogContent>
       </Dialog>
       {previewItem && data.selectedProject && (
-        <IssuePreviewModal
+        <GitHubItemPanel
           open={!!previewItem}
           onOpenChange={open => {
             if (!open) {

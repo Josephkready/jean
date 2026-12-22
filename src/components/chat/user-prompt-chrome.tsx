@@ -15,6 +15,14 @@ import {
   stripAllMarkers,
 } from './message-content-utils'
 
+/**
+ * Chat user prompt: a filled card, so it stands out from assistant output on
+ * the page background. Code and attachments use bg-muted too, so they get the
+ * page background to stand out.
+ */
+export const USER_CARD_BUBBLE_CLASS =
+  'min-w-0 break-words [overflow-wrap:anywhere] rounded-lg border border-border/50 bg-muted/30 px-3 py-2 text-foreground [&_pre]:bg-background [&_:not(pre)>code]:bg-background [&_[data-attachments]>*]:bg-background'
+
 // Per-message chrome (settings, copy, restore, duration) appears on hover or
 // keyboard focus. Touch devices have no hover, so it stays visible there.
 export const USER_HOVER_REVEAL =
@@ -37,7 +45,7 @@ export function CopyIconButton({
           size="icon-xs"
           aria-label={label}
           onClick={onClick}
-          className="text-muted-foreground/40 hover:text-muted-foreground"
+          className="text-muted-foreground hover:text-foreground"
         >
           <Copy className="size-3.5" />
         </Button>

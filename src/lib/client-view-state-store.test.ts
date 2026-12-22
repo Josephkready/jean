@@ -20,7 +20,6 @@ describe('client view state store bridge', () => {
       projectCanvasSettings: {},
       projectCanvasActiveFilters: {},
       sidebarServerFilter: null,
-      sidebarActiveTab: 'projects',
       pinnedRecentSessionIds: [],
     })
   })
@@ -57,15 +56,16 @@ describe('client view state store bridge', () => {
       projectAccessTimestamps: { 'server:project': 123 },
       projectCanvasActiveFilters: { 'server:project': 'manual' },
       sidebarServerFilter: 'server',
-      sidebarActiveTab: 'recent',
+      sidebarDensity: 'detailed',
+      recentViewOptions: {
+        showSnoozed: false,
+        showStatusText: false,
+      },
       pinnedRecentSessionIds: ['server:session'],
     })
     useUIStore.setState({
       rightSidebarVisible: true,
       zenMode: true,
-      railSection: 'agents',
-      selectedAgentId: 'reviewer',
-      agentsServerFilter: 'server',
     })
     useTerminalStore.setState({
       terminalVisibleByWorktree: { 'server:worktree': true },
@@ -76,23 +76,20 @@ describe('client view state store bridge', () => {
       expandedWorktreeIds: new Set(),
       projectCanvasActiveFilters: {},
       sidebarServerFilter: null,
-      sidebarActiveTab: 'projects',
+      sidebarDensity: 'compact',
+      recentViewOptions: {
+        showSnoozed: true,
+        showStatusText: true,
+      },
       pinnedRecentSessionIds: ['server:authoritative-session'],
     })
     useUIStore.setState({
       rightSidebarVisible: false,
       zenMode: false,
-      railSection: 'workspace',
-      selectedAgentId: 'jean',
-      agentsServerFilter: 'all',
     })
     useTerminalStore.setState({ terminalVisibleByWorktree: {} })
 
     applyClientViewState(captured)
-
-    expect(useUIStore.getState().railSection).toBe('agents')
-    expect(useUIStore.getState().selectedAgentId).toBe('reviewer')
-    expect(useUIStore.getState().agentsServerFilter).toBe('server')
 
     expect(useProjectsStore.getState().expandedProjectIds).toEqual(
       new Set(['server:project'])
@@ -104,7 +101,11 @@ describe('client view state store bridge', () => {
       'server:project': 'manual',
     })
     expect(useProjectsStore.getState().sidebarServerFilter).toBe('server')
-    expect(useProjectsStore.getState().sidebarActiveTab).toBe('recent')
+    expect(useProjectsStore.getState().sidebarDensity).toBe('detailed')
+    expect(useProjectsStore.getState().recentViewOptions).toEqual({
+      showSnoozed: false,
+      showStatusText: false,
+    })
     expect(useProjectsStore.getState().pinnedRecentSessionIds).toEqual([
       'server:authoritative-session',
     ])
@@ -112,6 +113,24 @@ describe('client view state store bridge', () => {
     expect(useUIStore.getState().zenMode).toBe(true)
     expect(useTerminalStore.getState().terminalVisibleByWorktree).toEqual({
       'server:worktree': true,
+    })
+  })
+})
+
+describe('sidebar section collapse state', () => {
+  it('saves and restores collapsed sidebar sections', () => {
+    useProjectsStore.setState({ sidebarSectionCollapsed: {} })
+    const { setSidebarSectionCollapsed } = useProjectsStore.getState()
+    setSidebarSectionCollapsed('folders', true)
+    setSidebarSectionCollapsed('snoozed', false)
+
+    const saved = captureClientViewState()
+    useProjectsStore.setState({ sidebarSectionCollapsed: {} })
+    applyClientViewState(saved)
+
+    expect(useProjectsStore.getState().sidebarSectionCollapsed).toEqual({
+      folders: true,
+      snoozed: false,
     })
   })
 })

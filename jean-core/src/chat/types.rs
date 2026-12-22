@@ -115,6 +115,38 @@ pub struct UsageData {
     pub cost_usd: Option<f64>,
 }
 
+/// Token totals derived from a session's runs. Not persisted: rebuilt from
+/// `runs[].usage` whenever a session is serialized.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SessionUsageTotals {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub cache_read_input_tokens: u64,
+    #[serde(default)]
+    pub cache_creation_input_tokens: u64,
+}
+
+impl SessionUsageTotals {
+    fn add(&mut self, usage: &UsageData) {
+        self.input_tokens += usage.input_tokens;
+        self.output_tokens += usage.output_tokens;
+        self.cache_read_input_tokens += usage.cache_read_input_tokens;
+        self.cache_creation_input_tokens += usage.cache_creation_input_tokens;
+    }
+}
+
+impl From<&UsageData> for SessionUsageTotals {
+    fn from(usage: &UsageData) -> Self {
+        Self {
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            cache_read_input_tokens: usage.cache_read_input_tokens,
+            cache_creation_input_tokens: usage.cache_creation_input_tokens,
+        }
+    }
+}
+
 // ============================================================================
 // Message Types
 // ============================================================================
@@ -852,6 +884,13 @@ pub struct Session {
     /// Message count (populated separately for efficiency when full messages not needed)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_count: Option<u32>,
+    /// Session-wide token totals across runs that reported usage (derived).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_usage: Option<SessionUsageTotals>,
+    /// Usage of the most recent run that reported tokens (derived). Its
+    /// input + cache tokens are the context size of that turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_usage: Option<SessionUsageTotals>,
     /// Backend for this session (claude, codex, or opencode)
     #[serde(default)]
     pub backend: Backend,
@@ -1175,6 +1214,13 @@ fn legacy_execution_mode() -> Option<String> {
 }
 
 impl Session {
+    /// Latest real activity, matching `getSessionActivityTimestamp` in the
+    /// frontend. `None` for a session that was only created.
+    pub fn activity_at(&self) -> Option<u64> {
+        self.last_message_at
+            .or((self.updated_at > self.created_at).then_some(self.updated_at))
+    }
+
     /// Retain the Build policy when switching to Plan, including IPC/MCP callers.
     pub fn set_execution_policy(&mut self, mode: Option<String>) {
         let permission = mode.as_deref().filter(|mode| *mode != "plan").or_else(|| {
@@ -1288,6 +1334,8 @@ impl Session {
             last_message_at: None,
             messages: vec![],
             message_count: None,
+            total_usage: None,
+            latest_usage: None,
             backend,
             claude_session_id: None,
             codex_thread_id: None,
@@ -1500,6 +1548,10 @@ pub struct WorktreeIndex {
     /// Prevents re-triggering on app restart
     #[serde(default)]
     pub branch_naming_completed: bool,
+    /// Latest activity of sessions deleted from this worktree. Deleting a
+    /// session must not move the worktree's last activity back in time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_session_activity_at: Option<u64>,
 }
 
 impl Default for WorktreeIndex {
@@ -1518,6 +1570,7 @@ impl Default for WorktreeIndex {
             }],
             version: 1,
             branch_naming_completed: false,
+            deleted_session_activity_at: None,
         }
     }
 }
@@ -1533,6 +1586,7 @@ impl WorktreeIndex {
             sessions: vec![],
             version: 1,
             branch_naming_completed: true,
+            deleted_session_activity_at: None,
         }
     }
 
@@ -1552,6 +1606,7 @@ impl WorktreeIndex {
             }],
             version: 1,
             branch_naming_completed: false,
+            deleted_session_activity_at: None,
         }
     }
 
@@ -1662,6 +1717,19 @@ impl SessionMetadata {
 
         let updated_at = self.updated_at();
         let last_message_at = self.runs.last().map(|r| r.ended_at.unwrap_or(r.started_at));
+
+        // Derive token totals from run metadata so the toolbar chip does not
+        // need a second command or a partial message window.
+        let mut total_usage = SessionUsageTotals::default();
+        let mut latest_usage = None;
+        for run in &self.runs {
+            if let Some(usage) = run.usage.as_ref() {
+                total_usage.add(usage);
+                latest_usage = Some(SessionUsageTotals::from(usage));
+            }
+        }
+        let total_usage = latest_usage.map(|_| total_usage);
+
         Session {
             id: self.id.clone(),
             name: self.name.clone(),
@@ -1671,6 +1739,8 @@ impl SessionMetadata {
             last_message_at,
             messages: vec![], // Loaded separately from JSONL files
             message_count: Some(self.to_index_entry().message_count),
+            total_usage,
+            latest_usage,
             backend: self.backend.clone(),
             claude_session_id: self.claude_session_id.clone(),
             codex_thread_id: self.codex_thread_id.clone(),
@@ -1843,6 +1913,10 @@ pub struct WorktreeSessions {
     /// Whether branch naming has been attempted for this worktree
     #[serde(default)]
     pub branch_naming_completed: bool,
+    /// Latest activity of sessions deleted from this worktree. Deleting a
+    /// session must not move the worktree's last activity back in time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_session_activity_at: Option<u64>,
 }
 
 impl Default for WorktreeSessions {
@@ -1856,6 +1930,7 @@ impl Default for WorktreeSessions {
             default_model: None,
             version: 1,
             branch_naming_completed: false,
+            deleted_session_activity_at: None,
         }
     }
 }
@@ -2771,6 +2846,28 @@ impl SessionMetadata {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_activity_at_ignores_untouched_sessions() {
+        let mut session = Session::default_session();
+        assert_eq!(session.activity_at(), None);
+        session.updated_at = session.created_at + 5;
+        assert_eq!(session.activity_at(), Some(session.created_at + 5));
+        session.last_message_at = Some(42);
+        assert_eq!(session.activity_at(), Some(42));
+    }
+
+    #[test]
+    fn worktree_index_keeps_deleted_session_activity() {
+        let mut index = WorktreeIndex::new_empty("wt".to_string());
+        assert!(!serde_json::to_string(&index)
+            .unwrap()
+            .contains("deleted_session_activity_at"));
+        index.deleted_session_activity_at = Some(42);
+        let json = serde_json::to_string(&index).unwrap();
+        let loaded: WorktreeIndex = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded.deleted_session_activity_at, Some(42));
+    }
 
     fn run_state_fixture(status: RunStatus) -> SessionMetadata {
         let mut metadata = SessionMetadata::new(
@@ -4107,5 +4204,50 @@ mod tests {
         });
 
         assert_eq!(metadata.latest_claude_session_id(), Some("claude-sess-abc"));
+    }
+
+    #[test]
+    fn to_session_derives_usage_totals_from_runs() {
+        let mut metadata =
+            SessionMetadata::new("s1".to_string(), "wt".to_string(), "Session".to_string(), 0);
+        let mut first = finished_run(RunStatus::Completed, Some("a"), false);
+        first.usage = Some(UsageData {
+            input_tokens: 100,
+            output_tokens: 10,
+            cache_read_input_tokens: 50,
+            cache_creation_input_tokens: 5,
+            cost_usd: None,
+        });
+        let mut second = finished_run(RunStatus::Completed, Some("b"), false);
+        second.usage = Some(UsageData {
+            input_tokens: 200,
+            output_tokens: 20,
+            cache_read_input_tokens: 70,
+            cache_creation_input_tokens: 7,
+            cost_usd: None,
+        });
+        metadata.runs.push(first);
+        metadata.runs.push(second);
+
+        let session = metadata.to_session();
+
+        assert_eq!(
+            session.latest_usage,
+            Some(SessionUsageTotals {
+                input_tokens: 200,
+                output_tokens: 20,
+                cache_read_input_tokens: 70,
+                cache_creation_input_tokens: 7,
+            })
+        );
+        assert_eq!(
+            session.total_usage,
+            Some(SessionUsageTotals {
+                input_tokens: 300,
+                output_tokens: 30,
+                cache_read_input_tokens: 120,
+                cache_creation_input_tokens: 12,
+            })
+        );
     }
 }

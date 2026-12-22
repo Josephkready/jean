@@ -263,7 +263,7 @@ export const JeanMcpRow: React.FC<JeanMcpRowProps> = ({ mcpServers }) => {
               className={cn(
                 'flex-1 sm:flex-none',
                 installState === 'success' &&
-                  'border-success bg-success text-success-foreground hover:bg-success/90'
+                  'border-success/30 bg-success/10 text-success disabled:opacity-100 dark:border-success/30 dark:bg-success/10'
               )}
               aria-live="polite"
               title={installMessage}
@@ -279,7 +279,7 @@ export const JeanMcpRow: React.FC<JeanMcpRowProps> = ({ mcpServers }) => {
         )
       }
     >
-      <div className="space-y-1 pt-1">
+      <div className="space-y-1">
         <div className="text-2xs text-muted-foreground">
           Applies to:{' '}
           <span className="text-foreground/70">

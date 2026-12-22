@@ -4,6 +4,7 @@ import { isNativeApp, hasBackend } from '@/lib/environment'
 import { notify } from '@/lib/notifications'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useUIStore } from '@/store/ui-store'
+import { currentRightPanelWorktreeId } from '@/lib/right-panel'
 import { useProjectsStore } from '@/store/projects-store'
 import { useChatStore } from '@/store/chat-store'
 import { isPanelTerminal, useTerminalStore } from '@/store/terminal-store'
@@ -41,6 +42,7 @@ import {
 } from '@/types/keybindings'
 import { installWindowKeyboardFocusRestore } from '@/lib/restore-keyboard-focus'
 import { useIsMobile } from '@/hooks/use-mobile'
+import { normalizeReleaseNotes } from '@/lib/app-update'
 
 const PLAN_DIALOG_APPROVAL_ACTIONS = new Set<KeybindingAction>([
   'approve_plan',
@@ -60,20 +62,9 @@ interface RunEnvironmentStartedEvent {
 export function handleRunEnvironmentStarted(
   payload: RunEnvironmentStartedEvent
 ): void {
-  const terminalStore = useTerminalStore.getState()
-  terminalStore.registerStartedRun(
-    payload.worktreeId,
-    payload.terminalId,
-    payload.command
-  )
-
-  const uiState = useUIStore.getState()
-  if (
-    uiState.sessionChatModalOpen &&
-    uiState.sessionChatModalWorktreeId === payload.worktreeId
-  ) {
-    terminalStore.setModalTerminalOpen(payload.worktreeId, true)
-  }
+  useTerminalStore
+    .getState()
+    .registerStartedRun(payload.worktreeId, payload.terminalId, payload.command)
 }
 
 export function shouldLetPlanDialogHandleAction(
@@ -124,7 +115,8 @@ export function shouldLetChatInputHandleAction(
     action === 'approve_plan' &&
     !planDialogOpen &&
     target instanceof Element &&
-    target.closest('[data-chat-input]') !== null
+    // Other fields that send on Cmd/Ctrl+Enter (e.g. GitHub comments) opt in
+    target.closest('[data-chat-input], [data-mod-enter-submit]') !== null
   )
 }
 
@@ -152,11 +144,11 @@ function canCaretMove(
   )
 }
 
-/** Cmd/Ctrl+1-9 opens Recent sessions while the Recent list is visible. */
+/** Cmd/Ctrl+1-9 opens Inbox sessions while the sidebar shows Inbox rows. */
 export function isRecentSessionsShortcutActive(): boolean {
   return (
     useUIStore.getState().leftSidebarVisible &&
-    useProjectsStore.getState().sidebarActiveTab === 'recent'
+    useProjectsStore.getState().inboxHasRows
   )
 }
 
@@ -174,18 +166,6 @@ export function findKeybindingAction(
   }
 
   return null
-}
-
-/**
- * The Agents page is open (section selected and Agents on for a server, the
- * same rule as useShowAgents). It has one fixed session and no worktree, so
- * the new-session and close shortcuts must not reach the project handlers.
- */
-export function isAgentsViewActive(queryClient: QueryClient): boolean {
-  if (useUIStore.getState().railSection !== 'agents') return false
-  return queryClient
-    .getQueriesData<AppPreferences>({ queryKey: preferencesQueryKeys.all })
-    .some(([, data]) => data?.agents_enabled === true)
 }
 
 export function useWindowKeyboardFocusRestore() {
@@ -304,6 +284,10 @@ export function applyCacheInvalidationKeys(
         })
         queryClient.invalidateQueries({
           queryKey: ['saved-contexts'],
+        })
+        // Issue contexts linked to a session (MCP `link_session_issue`).
+        queryClient.invalidateQueries({
+          queryKey: ['github', 'loaded-contexts'],
         })
         break
       case 'secret-request':
@@ -570,20 +554,12 @@ export function switchActiveTerminalTabByIndexForShortcut(
 }
 
 /**
- * View → Toggle Browser and the `toggle_browser` shortcut.
- * Session chat cycles closed → modal drawer → bottom panel → closed.
- * The main window cycles closed → side pane → bottom panel → closed.
+ * View → Toggle Browser and the `toggle_browser` shortcut: toggles the
+ * right panel's Browser tab for the current worktree.
  */
 export function toggleBrowserKeybinding(): void {
-  const uiState = useUIStore.getState()
-  const chatState = useChatStore.getState()
-  const worktreeId = uiState.sessionChatModalOpen
-    ? (uiState.sessionChatModalWorktreeId ?? chatState.activeWorktreeId)
-    : chatState.activeWorktreeId
-  if (!worktreeId) return
-  useBrowserStore
-    .getState()
-    .toggleBrowserSurface(worktreeId, uiState.sessionChatModalOpen)
+  const worktreeId = currentRightPanelWorktreeId()
+  if (worktreeId) useBrowserStore.getState().toggleModal(worktreeId)
 }
 
 /**
@@ -624,17 +600,6 @@ function executeKeybindingAction(
       const { fileBrowserVisible, setFileBrowserVisible } =
         useUIStore.getState()
       setFileBrowserVisible(!fileBrowserVisible)
-      break
-    }
-    case 'show_workspace':
-    case 'show_agents': {
-      logger.debug(`Keybinding: ${action}`)
-      // Disabled Agents falls back to Workspace in the rail
-      const ui = useUIStore.getState()
-      const section = action === 'show_agents' ? 'agents' : 'workspace'
-      // Another section: restore its panel. Same section: show it.
-      if (ui.railSection === section) ui.setLeftSidebarVisible(true)
-      else ui.setRailSection(section, true)
       break
     }
     case 'toggle_zen_mode': {
@@ -897,21 +862,19 @@ function executeKeybindingAction(
       break
     case 'toggle_terminal': {
       logger.debug('Keybinding: toggle_terminal')
-      const uiState = useUIStore.getState()
-      const chatState = useChatStore.getState()
-      if (uiState.sessionChatModalOpen) {
-        const wid =
-          uiState.sessionChatModalWorktreeId ?? chatState.activeWorktreeId
-        if (wid) useTerminalStore.getState().toggleModalTerminal(wid)
-      } else {
-        const wid = chatState.activeWorktreeId
-        if (wid) useTerminalStore.getState().toggleTerminal(wid)
-      }
+      const wid = currentRightPanelWorktreeId()
+      if (wid) useTerminalStore.getState().toggleModalTerminal(wid)
       break
     }
     case 'toggle_browser': {
       logger.debug('Keybinding: toggle_browser')
       toggleBrowserKeybinding()
+      break
+    }
+    case 'open_scripts_menu': {
+      logger.debug('Keybinding: open_scripts_menu')
+      const wid = currentRightPanelWorktreeId()
+      if (wid) useUIStore.getState().setScriptsModalWorktreeId(wid)
       break
     }
     case 'open_provider_dropdown':
@@ -1094,17 +1057,6 @@ export function useMainWindowEventListeners() {
         return
       }
 
-      if (
-        (matchedAction === 'close_session_or_worktree' ||
-          matchedAction === 'new_session' ||
-          matchedAction === 'open_new_session_modal') &&
-        isAgentsViewActive(queryClient)
-      ) {
-        e.preventDefault()
-        e.stopPropagation()
-        return
-      }
-
       // Cancel prompt should work even when modals are open
       if (matchedAction === 'cancel_prompt') {
         logger.debug('Cancel prompt shortcut matched', { shortcut })
@@ -1173,6 +1125,7 @@ export function useMainWindowEventListeners() {
           if (
             shortcut === kb.toggle_terminal ||
             shortcut === kb.toggle_browser ||
+            shortcut === kb.open_scripts_menu ||
             shortcut === kb.open_new_session_modal ||
             shortcut === kb.cancel_prompt
           ) {
@@ -1184,8 +1137,7 @@ export function useMainWindowEventListeners() {
         }
       }
 
-      // Mod+1–9: Recent sessions (when the Recent list is
-      // visible), session tabs (when modal open), or worktree by index
+      // Mod+1–9: Inbox sessions (when the Inbox shows rows), session tabs (when modal open), or worktree by index
       // Use platform mod (Cmd on macOS native, Ctrl elsewhere) so Ctrl+digit reaches terminals.
       if (isModKeyEvent(e) && !e.shiftKey && !e.altKey) {
         // Use e.code (physical key) since e.key can vary with CMD held on macOS
@@ -1260,7 +1212,7 @@ export function useMainWindowEventListeners() {
         ) {
           return
         }
-        // Recent navigation applies only while the Recent list is visible.
+        // Inbox navigation applies only while the Inbox shows rows.
         // Elsewhere the keys keep their normal behavior (text selection).
         if (
           (action === 'next_recent_session' ||
@@ -1361,7 +1313,12 @@ export function useMainWindowEventListeners() {
                 new CustomEvent('update-available', { detail: update })
               )
               // Show the update modal (same as auto-check on startup)
-              useUIStore.getState().setUpdateModalVersion(update.version)
+              useUIStore
+                .getState()
+                .setUpdateModalVersion(
+                  update.version,
+                  normalizeReleaseNotes(update.body)
+                )
             } else {
               commandContextRef.current.showToast(
                 'You are running the latest version',

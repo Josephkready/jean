@@ -71,6 +71,7 @@ import { useKimiCliStatus, useKimiCliAuth } from './services/kimi-cli'
 import { useUIStore } from './store/ui-store'
 import {
   resolveInstallPendingAction,
+  normalizeReleaseNotes,
   shouldOfferUpdateCheck,
 } from './lib/app-update'
 import type { AppPreferences } from './types/preferences'
@@ -84,6 +85,7 @@ import { useExternalDisplayZoomTip } from './hooks/use-external-display-zoom-tip
 import { useImmediateSessionStateSave } from './hooks/useImmediateSessionStateSave'
 import { useCliVersionCheck } from './hooks/useCliVersionCheck'
 import { useAgentBrowserUpdateCheck } from './hooks/useAgentBrowserUpdateCheck'
+import { useSkillPackUpdateCheck } from './hooks/useSkillPackUpdateCheck'
 import { useServerUpdateCheck } from './hooks/useServerUpdateCheck'
 import { useCodexCodeModeHostRepair } from './hooks/useCodexCodeModeHostRepair'
 import { useServerQuerySync } from './hooks/useServerQuerySync'
@@ -877,6 +879,9 @@ function App() {
   // Ask before updating the required Agent Browser integration.
   useAgentBrowserUpdateCheck()
 
+  // Offer pstack and Caveman updates; the user starts each update.
+  useSkillPackUpdateCheck()
+
   // Headless jean-server binary updates (Web Access only)
   useServerUpdateCheck()
 
@@ -1358,7 +1363,12 @@ function App() {
 
           logger.info(`Update available: ${update.version}`)
           pendingUpdateRef.current = update
-          useUIStore.getState().setUpdateModalVersion(update.version)
+          useUIStore
+            .getState()
+            .setUpdateModalVersion(
+              update.version,
+              normalizeReleaseNotes(update.body)
+            )
         }
       } catch (checkError) {
         logger.error(`Update check failed: ${String(checkError)}`)

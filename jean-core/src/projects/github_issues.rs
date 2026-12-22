@@ -754,6 +754,68 @@ pub async fn get_github_issue(
     Ok(issue)
 }
 
+/// Post a comment on a GitHub issue or pull request as the `gh` user.
+///
+/// `kind` is `issue` or `pr`. The body goes through stdin (`--body-file -`),
+/// so long comments do not hit the argument size limit.
+pub async fn add_github_comment(
+    app: AppHandle,
+    project_path: String,
+    kind: String,
+    number: u32,
+    body: String,
+    repo: Option<String>,
+) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let subcommand = match kind.as_str() {
+        "issue" => "issue",
+        "pr" => "pr",
+        _ => return Err(format!("Cannot comment on item type '{kind}'")),
+    };
+    if body.trim().is_empty() {
+        return Err("Comment is empty".to_string());
+    }
+    if is_gitlab_project(&project_path) {
+        return Err("Commenting is only supported for GitHub projects".to_string());
+    }
+
+    let gh = resolve_gh_binary(&app);
+    let mut command = gh_command(&gh, &project_path);
+    command.args([
+        subcommand,
+        "comment",
+        &number.to_string(),
+        "--body-file",
+        "-",
+    ]);
+    apply_repo_flag(&mut command, repo.as_deref());
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to run gh {subcommand} comment: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(body.as_bytes())
+            .map_err(|e| format!("Failed to send comment to gh: {e}"))?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("Failed to run gh {subcommand} comment: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if is_gh_cli_auth_error(&stderr) {
+            return Err("GitHub CLI not authenticated. Run 'gh auth login' first.".to_string());
+        }
+        return Err(format!("gh {subcommand} comment failed: {stderr}"));
+    }
+    Ok(())
+}
+
 /// Generate a slug from an issue title for branch naming
 /// e.g., "Fix the login bug" -> "fix-the-login-bug"
 pub fn slugify_issue_title(title: &str) -> String {
@@ -869,6 +931,8 @@ pub struct ContextReferences {
     pub sentry: std::collections::HashMap<String, ContextRef>,
     #[serde(default)]
     pub discussions: std::collections::HashMap<String, ContextRef>,
+    #[serde(default)]
+    pub plane: std::collections::HashMap<String, ContextRef>,
 }
 
 /// Get the directory for shared GitHub contexts
@@ -2133,6 +2197,58 @@ pub struct GitHubPullRequestDetail {
     pub comments: Vec<GitHubComment>,
     #[serde(default)]
     pub reviews: Vec<GitHubReview>,
+    #[serde(default)]
+    pub additions: u32,
+    #[serde(default)]
+    pub deletions: u32,
+    /// `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or empty.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub review_decision: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub review_requests: Vec<GitHubReviewRequest>,
+    /// CI checks: GitHub `CheckRun` and `StatusContext` entries in one list.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub status_check_rollup: Vec<GitHubStatusCheck>,
+}
+
+/// Requested reviewer: a user (`login`) or a team (`name`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GitHubReviewRequest {
+    #[serde(default)]
+    pub login: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// One entry of `statusCheckRollup`. A `CheckRun` has `name`, `status`,
+/// `conclusion`, `detailsUrl`; a `StatusContext` has `context`, `state`, `targetUrl`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubStatusCheck {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub workflow_name: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub conclusion: Option<String>,
+    #[serde(default)]
+    pub details_url: Option<String>,
+    #[serde(default)]
+    pub context: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub target_url: Option<String>,
+}
+
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 /// PR context to pass when creating a worktree
@@ -2419,7 +2535,7 @@ pub async fn get_github_pr(
         "view",
         &pr_number.to_string(),
         "--json",
-        "number,title,body,state,headRefName,baseRefName,isDraft,createdAt,author,url,labels,comments,reviews",
+        "number,title,body,state,headRefName,baseRefName,isDraft,createdAt,author,url,labels,comments,reviews,additions,deletions,reviewDecision,reviewRequests,statusCheckRollup",
     ]);
     apply_repo_flag(&mut command, repo.as_deref());
     let output = command
@@ -3907,6 +4023,28 @@ pub async fn get_advisory_context_content(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pr_detail_parses_checks_reviewers_and_null_fields() {
+        let json = r#"{"number":7,"title":"t","body":null,"state":"OPEN","headRefName":"a","baseRefName":"main","isDraft":false,"createdAt":"2026-01-01T00:00:00Z","author":{"login":"me"},"url":"u","labels":[],"comments":[],"reviews":[],"additions":130,"deletions":36,"reviewDecision":null,"reviewRequests":[{"__typename":"User","login":"bob"},{"__typename":"Team","name":"core"}],"statusCheckRollup":[{"__typename":"CheckRun","name":"Build","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x","workflowName":"CI"},{"__typename":"StatusContext","context":"ci/legacy","state":"PENDING","targetUrl":"https://y"}]}"#;
+        let pr: GitHubPullRequestDetail = serde_json::from_str(json).unwrap();
+        assert_eq!((pr.additions, pr.deletions), (130, 36));
+        assert_eq!(pr.review_decision, "");
+        assert_eq!(pr.review_requests[0].login.as_deref(), Some("bob"));
+        assert_eq!(pr.review_requests[1].name.as_deref(), Some("core"));
+        assert_eq!(
+            pr.status_check_rollup[0].conclusion.as_deref(),
+            Some("SUCCESS")
+        );
+        assert_eq!(
+            pr.status_check_rollup[1].context.as_deref(),
+            Some("ci/legacy")
+        );
+
+        let json = r#"{"number":7,"title":"t","state":"OPEN","headRefName":"a","baseRefName":"main","isDraft":false,"createdAt":"x","author":{"login":"me"},"statusCheckRollup":null,"reviewRequests":null}"#;
+        let pr: GitHubPullRequestDetail = serde_json::from_str(json).unwrap();
+        assert!(pr.status_check_rollup.is_empty() && pr.review_requests.is_empty());
+    }
 
     #[test]
     fn session_context_replaces_worktree_context_by_type() {

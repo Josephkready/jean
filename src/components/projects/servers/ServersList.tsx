@@ -54,7 +54,9 @@ export function ServersList({ servers }: ServersListProps) {
   const removeServer = useRemoveServerProject()
   const [removing, setRemoving] = useState<Project | null>(null)
   const [settingUp, setSettingUp] = useState<Project | null>(null)
-  const [collapsed, setCollapsed] = useState(false)
+  const collapsed = useProjectsStore(
+    state => state.sidebarSectionCollapsed.servers ?? false
+  )
 
   const handleOpen = useCallback(
     (project: Project) => {
@@ -85,7 +87,11 @@ export function ServersList({ servers }: ServersListProps) {
             <button
               type="button"
               className={SECTION_TOGGLE_CLASS}
-              onClick={() => setCollapsed(value => !value)}
+              onClick={() =>
+                useProjectsStore
+                  .getState()
+                  .setSidebarSectionCollapsed('servers', !collapsed)
+              }
               aria-label={showServers ? 'Hide servers' : 'Show servers'}
               aria-expanded={showServers}
             >
@@ -93,7 +99,7 @@ export function ServersList({ servers }: ServersListProps) {
             </button>
           </div>
           {showServers && (
-            <ul className="flex flex-col gap-px px-1.5 pb-1">
+            <ul className="flex flex-col gap-px px-2 pb-1">
               {servers.map(project => {
                 return (
                   <li key={project.id} className="group relative">
@@ -101,7 +107,7 @@ export function ServersList({ servers }: ServersListProps) {
                       type="button"
                       onClick={() => handleOpen(project)}
                       className={cn(
-                        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 pr-20 text-left transition-colors hover:bg-muted/50',
+                        'flex w-full items-center gap-2 rounded-md px-3 py-1.5 pr-20 text-left transition-colors hover:bg-muted/50',
                         selectedProjectId === project.id && 'bg-muted'
                       )}
                     >

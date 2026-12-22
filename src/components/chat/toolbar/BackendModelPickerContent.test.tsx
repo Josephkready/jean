@@ -330,6 +330,9 @@ describe('BackendModelPickerContent', () => {
     const user = userEvent.setup()
     const onModelChange = vi.fn()
     const onBackendModelChange = vi.fn()
+    mockAntigravityModels = [
+      { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
+    ]
 
     render(
       <BackendModelPickerContent
@@ -348,12 +351,10 @@ describe('BackendModelPickerContent', () => {
     const searchInput = screen.getByPlaceholderText(
       /search antigravity cli \(beta\) models/i
     )
-    await user.type(searchInput, 'gemini 3.1 pro')
-    await user.click(screen.getByText('Gemini 3.1 Pro (High)'))
+    await user.type(searchInput, 'gemini 4 neon')
+    await user.click(screen.getByText('Gemini 4 Neon (High)'))
 
-    expect(onModelChange).toHaveBeenCalledWith(
-      'antigravity/gemini-3.1-pro-high'
-    )
+    expect(onModelChange).toHaveBeenCalledWith('antigravity/gemini-4-neon-high')
     expect(onBackendModelChange).not.toHaveBeenCalled()
   })
 

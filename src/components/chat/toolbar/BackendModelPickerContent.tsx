@@ -84,6 +84,8 @@ interface BackendModelPickerContentProps {
    */
   onClaudeAccountSelect?: (account: string | null, model: string) => void
   onRequestClose: () => void
+  /** Close after a model pick. False keeps the picker open for more changes. */
+  closeOnSelect?: boolean
   /** Called after a model is applied and the picker has been asked to close. */
   onAfterSelect?: (backend: CliBackend, model: string) => void
   defaultModelOption?: { value: string; label: string }
@@ -106,6 +108,7 @@ export function BackendModelPickerContent({
   onBackendModelChange,
   onClaudeAccountSelect,
   onRequestClose,
+  closeOnSelect = true,
   onAfterSelect,
   defaultModelOption,
   searchPlaceholder,
@@ -474,10 +477,17 @@ export function BackendModelPickerContent({
           ? info.fastModel
           : model
       applyModel(row, resolved)
-      onRequestClose()
+      if (closeOnSelect) onRequestClose()
       onAfterSelect?.(backend, resolved)
     },
-    [applyModel, isFastRemembered, modelCatalog, onAfterSelect, onRequestClose]
+    [
+      applyModel,
+      closeOnSelect,
+      isFastRemembered,
+      modelCatalog,
+      onAfterSelect,
+      onRequestClose,
+    ]
   )
 
   const handleTabClick = useCallback((tab: PickerTab) => {
@@ -522,11 +532,12 @@ export function BackendModelPickerContent({
       highlightedOption.account
     )
     applyModel(highlightedOption, fastInfo.fastModel)
-    onRequestClose()
+    if (closeOnSelect) onRequestClose()
     onAfterSelect?.(backend, fastInfo.fastModel)
     return true
   }, [
     applyModel,
+    closeOnSelect,
     highlightedOption,
     modelCatalog,
     onAfterSelect,
@@ -800,10 +811,7 @@ export function BackendModelPickerContent({
                                 )}
                               />
                               <span>Fast</span>
-                              <Kbd
-                                modHint
-                                className="ml-0.5 h-4 min-w-0 bg-background/70 px-1 text-2xs normal-case tracking-normal"
-                              >
+                              <Kbd modHint className="ml-0.5">
                                 {fastShortcutLabel}
                               </Kbd>
                             </button>
@@ -968,12 +976,7 @@ function SidebarBackends({
                 {showHint && (
                   <span
                     aria-hidden
-                    className={cn(
-                      'text-2xs leading-none tabular-nums',
-                      isActive
-                        ? 'text-muted-foreground'
-                        : 'text-muted-foreground/60'
-                    )}
+                    className="text-2xs leading-none tabular-nums text-muted-foreground"
                   >
                     {modKey}
                     {index + 1}

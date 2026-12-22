@@ -292,7 +292,7 @@ export const SEND_MESSAGE_MUTATION_KEY = ['chat', 'send-message'] as const
 /**
  * True while this client's useSendMessage call for the session is in flight.
  * Its onSuccess then replaces the chat:done message with the backend one.
- * Turns started elsewhere (agent wakes, MCP, schedules, other clients) have
+ * Turns started elsewhere (MCP, schedules, other clients) have
  * no such call.
  */
 export function hasLocalSendInFlight(
@@ -1310,6 +1310,41 @@ export function useCloseSession() {
             : 'Unknown error occurred'
       logger.error('Failed to close session', { error })
       toast.error('Failed to close session', { description: message })
+    },
+  })
+}
+
+/**
+ * Hook to restore a session that `close_session` soft-deleted.
+ * The restored session becomes the active tab.
+ */
+export function useRestoreSession() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async ({
+      worktreeId,
+      worktreePath,
+      sessionId,
+    }: {
+      worktreeId: string
+      worktreePath: string
+      sessionId: string
+    }): Promise<void> => {
+      await invoke('restore_session', { worktreeId, worktreePath, sessionId })
+    },
+    onSuccess: (_result, { worktreeId, sessionId }) => {
+      queryClient.invalidateQueries({
+        queryKey: chatQueryKeys.sessions(worktreeId),
+      })
+      queryClient.invalidateQueries({ queryKey: ['all-sessions'] })
+      useChatStore.getState().setActiveSession(worktreeId, sessionId)
+    },
+    onError: error => {
+      if (isWsDisconnectError(error)) return
+      const message = error instanceof Error ? error.message : String(error)
+      logger.error('Failed to restore session', { error })
+      toast.error('Failed to restore session', { description: message })
     },
   })
 }

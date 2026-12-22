@@ -10,9 +10,11 @@
 //! child stdin (the CLI then exits) unless a steer was written that the CLI
 //! has not echoed yet. No-op turn results (`num_turns` 0, empty text, not an
 //! error; see [`is_noop_turn_result`]) are written through but never close
-//! stdin, because the CLI replays them before the real turn (Jean #60). Echo filtering: the replayed initial prompt is dropped
-//! and each replayed steer is written as `steered_user_message`, so no parser
-//! sees a replayed `user` text line.
+//! stdin, because the CLI replays them before the real turn (Jean #60). Each
+//! steer is written as `steered_user_message` when the host accepts it, so a
+//! reload sees it at once (the CLI echoes it only at its next turn boundary,
+//! which can be minutes later). Replayed `user` text lines (the initial prompt
+//! and steer echoes) are dropped.
 
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -55,6 +57,11 @@ pub(crate) fn is_noop_turn_result(value: &Value) -> bool {
             .get("result")
             .and_then(Value::as_str)
             .map_or(true, |text| text.trim().is_empty())
+}
+
+/// Run JSONL line for a steer the host accepted.
+pub(crate) fn steered_user_message_line(text: &str) -> String {
+    serde_json::json!({ "type": "steered_user_message", "text": text }).to_string()
 }
 
 /// stream-json stdin line for one user message.
@@ -142,19 +149,14 @@ impl ClaudeHostState {
             return keep;
         };
 
-        if let Some(text) = replayed_user_text(&value) {
-            if !self.initial_echo_seen {
-                self.initial_echo_seen = true;
-                return StdoutDecision {
-                    write: None,
-                    close_stdin: false,
-                };
+        if replayed_user_text(&value).is_some() {
+            // The steer line was written on accept; the echo only marks it consumed.
+            if self.initial_echo_seen {
+                self.pending_steers.pop_front();
             }
-            self.pending_steers.pop_front();
+            self.initial_echo_seen = true;
             return StdoutDecision {
-                write: Some(
-                    serde_json::json!({ "type": "steered_user_message", "text": text }).to_string(),
-                ),
+                write: None,
                 close_stdin: false,
             };
         }
@@ -275,9 +277,9 @@ pub(crate) fn spawn_claude_host(
 }
 
 /// Steers Jean already showed (`chat:steered` at send time), per session.
-/// The tailer skips its own `chat:steered` for these when the CLI consumes
-/// them, so the prompt shows at once and only once. Empty after a Jean
-/// restart, so recovered runs still emit on consumption.
+/// The tailer skips its own `chat:steered` for these when it reads the
+/// host's `steered_user_message` line, so the prompt shows only once. Empty
+/// after a Jean restart, so recovered runs still emit from the tailer.
 static ANNOUNCED_STEERS: once_cell::sync::Lazy<
     std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
 > = once_cell::sync::Lazy::new(Default::default);
@@ -480,11 +482,13 @@ pub fn run_claude_host_from_args() -> Result<(), String> {
         let stop = stop.clone();
         let shared = shared.clone();
         let stdin = stdin_slot.clone();
+        let append = append.clone();
         std::thread::spawn(move || {
             fn handle_client(
                 stream: UnixStream,
                 stdin: Arc<Mutex<Option<ChildStdin>>>,
                 shared: Arc<Mutex<Shared>>,
+                append: impl Fn(&str),
             ) {
                 let Ok(mut writer) = stream.try_clone() else {
                     return;
@@ -497,7 +501,7 @@ pub fn run_claude_host_from_args() -> Result<(), String> {
                 let reply = match serde_json::from_str::<Value>(line.trim()) {
                     Ok(req) if req.get("type").and_then(Value::as_str) == Some("steer") => {
                         let text = req.get("message").and_then(Value::as_str).unwrap_or("");
-                        steer(&shared, &stdin, text)
+                        steer(&shared, &stdin, text, &append)
                     }
                     _ => Err("Unknown Claude host command".to_string()),
                 };
@@ -512,6 +516,7 @@ pub fn run_claude_host_from_args() -> Result<(), String> {
                 shared: &Mutex<Shared>,
                 stdin: &Mutex<Option<ChildStdin>>,
                 text: &str,
+                append: &impl Fn(&str),
             ) -> Result<(), String> {
                 if text.trim().is_empty() {
                     return Err("Empty steer message".to_string());
@@ -530,9 +535,13 @@ pub fn run_claude_host_from_args() -> Result<(), String> {
                         .map_err(|e| format!("Failed to write steer to Claude: {e}")),
                     None => Err("Claude turn already finished".to_string()),
                 };
-                if written.is_err() {
-                    if let Ok(mut guard) = shared.lock() {
-                        guard.state.reject_last_steer();
+                match written {
+                    // Under the stdin lock, so the line keeps its place among steers.
+                    Ok(()) => append(&steered_user_message_line(text)),
+                    Err(_) => {
+                        if let Ok(mut guard) = shared.lock() {
+                            guard.state.reject_last_steer();
+                        }
                     }
                 }
                 written
@@ -547,7 +556,8 @@ pub fn run_claude_host_from_args() -> Result<(), String> {
                         }
                         let shared = shared.clone();
                         let stdin = stdin.clone();
-                        std::thread::spawn(move || handle_client(stream, stdin, shared));
+                        let append = append.clone();
+                        std::thread::spawn(move || handle_client(stream, stdin, shared, append));
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                     Err(e) => {
@@ -631,10 +641,6 @@ mod tests {
     const TOOL_RESULT: &str = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"A"}]},"session_id":"s"}"#;
     const RESULT: &str = r#"{"type":"result","subtype":"success","usage":{"input_tokens":1}}"#;
 
-    fn written(d: &StdoutDecision) -> Value {
-        serde_json::from_str(d.write.as_deref().unwrap()).unwrap()
-    }
-
     // Shape of the stale-task-notification turns a resumed session replays
     // before the real prompt (Jean #60: run ended in 3 s, "Response content
     // was not captured", while Claude kept working).
@@ -682,18 +688,24 @@ mod tests {
     }
 
     #[test]
-    fn consumed_steer_becomes_steered_user_message_then_closes() {
+    fn consumed_steer_echo_is_dropped_then_closes() {
         let mut s = ClaudeHostState::new();
         s.on_stdout_line(INITIAL_ECHO);
         let line = s.accept_steer("also echo").unwrap();
         assert!(line.contains(r#""type":"user""#));
         assert!(!s.on_stdout_line(TOOL_RESULT).close_stdin);
-        let d = s.on_stdout_line(STEER_ECHO);
-        assert_eq!(
-            written(&d),
-            serde_json::json!({"type":"steered_user_message","text":"also echo"})
-        );
+        // The run log already has the steer (written on accept).
+        assert_eq!(s.on_stdout_line(STEER_ECHO).write, None);
         assert!(s.on_stdout_line(RESULT).close_stdin);
+    }
+
+    #[test]
+    fn steered_line_matches_history_parsers() {
+        let line: Value = serde_json::from_str(&steered_user_message_line("hi")).unwrap();
+        assert_eq!(
+            line,
+            serde_json::json!({"type":"steered_user_message","text":"hi"})
+        );
     }
 
     #[test]

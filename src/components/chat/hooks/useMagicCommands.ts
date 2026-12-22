@@ -25,8 +25,8 @@ interface MagicCommandHandlers {
   handlePreReleaseReview: () => void
   handleCommit: () => void
   handleCommitAndPush: () => void
-  handleCommitInSession: () => void
-  handleCommentAndCloseIssue: () => void
+  handleCommitInSession: (closeSession?: boolean) => void
+  handleCommentAndCloseIssue: (closeSession?: boolean) => void
   handlePull: () => void
   handlePush: () => void
   handleRevertLastCommit: () => void
@@ -183,10 +183,14 @@ export function useMagicCommands({
           handlers.handleCommitAndPush()
           break
         case 'commit-in-session':
-          handlers.handleCommitInSession()
+          handlers.handleCommitInSession(
+            (rest as { closeSession?: boolean }).closeSession
+          )
           break
         case 'comment-and-close-issue':
-          handlers.handleCommentAndCloseIssue()
+          handlers.handleCommentAndCloseIssue(
+            (rest as { closeSession?: boolean }).closeSession
+          )
           break
         case 'pull':
           handlers.handlePull()
@@ -255,7 +259,7 @@ export function useMagicCommands({
       )
   }, [isModal, sessionModalOpen]) // Re-register when modal state changes
 
-  // Consume pending magic command set by MagicModal or ReviewCommentsDialog.
+  // Consume pending magic command set by MagicModal or canvas navigation.
   // Any mounted ChatWindow can consume it (cleared immediately to prevent double-processing).
   const pendingMagicCommand = useChatStore(state => state.pendingMagicCommand)
   useEffect(() => {
@@ -273,17 +277,6 @@ export function useMagicCommands({
         break
       case 'resolve-conflicts':
         handlers.handleResolveConflicts()
-        break
-      case 'review-comments':
-        if (pendingMagicCommand.prompts?.length || pendingMagicCommand.prompt) {
-          handlers.handleReviewComments(
-            pendingMagicCommand.prompts ?? pendingMagicCommand.prompt ?? '',
-            {
-              executionMode: pendingMagicCommand.executionMode,
-              override: pendingMagicCommand.override,
-            }
-          )
-        }
         break
     }
   }, [pendingMagicCommand, isModal])

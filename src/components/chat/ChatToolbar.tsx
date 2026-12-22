@@ -1,5 +1,6 @@
 import { DevinLocationPicker } from '@/components/chat/toolbar/DevinLocationPicker'
 import { memo, useCallback, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Zap } from '@/components/icons/reicon'
 import { dismissibleToast } from '@/lib/dismissible-toast'
 import { invoke } from '@/lib/transport'
@@ -32,7 +33,14 @@ import {
 } from '@/components/chat/toolbar/MobileSettingsMenu'
 import { MobileBackendModelPickerSheet } from '@/components/chat/toolbar/MobileBackendModelPickerSheet'
 import { DesktopToolbarControls } from '@/components/chat/toolbar/DesktopToolbarControls'
-import { DockBurgerButton } from '@/components/chat/toolbar/DockBurgerButton'
+import {
+  ThreadDetailsButton,
+  buildThreadContextItems,
+} from '@/components/chat/toolbar/ThreadDetailsButton'
+import {
+  TITLEBAR_THREAD_DETAILS_SLOT_ID,
+  useTitleBarSlot,
+} from '@/components/titlebar/breadcrumb-slot'
 import { ExecutionModeDropdown } from '@/components/chat/toolbar/ExecutionModeDropdown'
 import { SendCancelButton } from '@/components/chat/toolbar/SendCancelButton'
 import { DictationButton } from '@/components/chat/DictationButton'
@@ -47,7 +55,6 @@ import {
   PI_MODEL_OPTIONS,
   THINKING_LEVEL_OPTIONS,
 } from '@/components/chat/toolbar/toolbar-options'
-import { useToolbarDropdownShortcuts } from '@/components/chat/toolbar/useToolbarDropdownShortcuts'
 import { useToolbarDerivedState } from '@/components/chat/toolbar/useToolbarDerivedState'
 import { useContextViewer } from '@/components/chat/toolbar/useContextViewer'
 import {
@@ -57,11 +64,15 @@ import {
 import { useAvailableOpencodeModels } from '@/services/opencode-cli'
 import { useAvailablePiModels } from '@/services/pi-cli'
 import { useIsMobile } from '@/hooks/use-mobile'
+import { useLoadedPlaneWorkItemContexts } from '@/services/plane'
+import type { LoadedPlaneWorkItemContext } from '@/types/plane'
 import {
   BackendLabel,
   getBackendPlainLabel,
 } from '@/components/ui/backend-label'
 import type { RevertCommitResponse } from '@/types/projects'
+
+const EMPTY_PLANE_CONTEXTS: LoadedPlaneWorkItemContext[] = []
 
 // eslint-disable-next-line react-refresh/only-export-components
 export {
@@ -85,7 +96,6 @@ export const ChatToolbar = memo(function ChatToolbar({
   hasPendingAttachments,
   hasInputValue,
   executionMode,
-  hidePlanMode = false,
   selectedBackend,
   selectedModel,
   selectedProvider,
@@ -153,6 +163,8 @@ export const ChatToolbar = memo(function ChatToolbar({
   onRunCommand,
   onRunPackageScript,
   onToggleFavoritePackageScript,
+  sessionLatestUsage,
+  sessionTotalUsage,
 }: ChatToolbarProps) {
   const {
     statuses: mcpStatuses,
@@ -160,14 +172,20 @@ export const ChatToolbar = memo(function ChatToolbar({
     refetchAll: checkHealth,
   } = useAllBackendsMcpHealth(installedBackends, activeWorktreePath)
 
-  const [providerDropdownOpen, setProviderDropdownOpen] = useState(false)
-  const [thinkingDropdownOpen, setThinkingDropdownOpen] = useState(false)
   const [mcpDropdownOpen, setMcpDropdownOpen] = useState(false)
   const [mobileBackendModelPickerOpen, setMobileBackendModelPickerOpen] =
     useState(false)
   const mobileSettingsMenuRef = useRef<MobileSettingsMenuHandle>(null)
   const isMobile = useIsMobile()
+  const focusChatInputOnClose = useCallback((event: Event) => {
+    event.preventDefault()
+    window.dispatchEvent(new CustomEvent('focus-chat-input'))
+  }, [])
   const zenMode = useUIStore(state => state.zenMode)
+  const threadDetailsSlot = useTitleBarSlot(
+    TITLEBAR_THREAD_DETAILS_SLOT_ID,
+    !zenMode
+  )
   const [revertConfirmOpen, setRevertConfirmOpen] = useState(false)
 
   const pickRemoteOrRun = useRemotePicker(
@@ -184,11 +202,6 @@ export const ChatToolbar = memo(function ChatToolbar({
     },
     [checkHealth]
   )
-
-  useToolbarDropdownShortcuts({
-    setProviderDropdownOpen,
-    setThinkingDropdownOpen,
-  })
 
   const { data: availableOpencodeModels } = useAvailableOpencodeModels({
     enabled: selectedBackend === 'opencode',
@@ -225,9 +238,7 @@ export const ChatToolbar = memo(function ChatToolbar({
     availableMcpServers,
     enabledMcpServers,
   })
-  const availableExecutionModes = getSupportedExecutionModes(
-    selectedBackend
-  ).filter(mode => !hidePlanMode || mode !== 'plan')
+  const availableExecutionModes = getSupportedExecutionModes(selectedBackend)
   const hasMultipleBackendModelChoices =
     backendModelSections.reduce(
       (count, section) => count + section.options.length,
@@ -268,6 +279,7 @@ export const ChatToolbar = memo(function ChatToolbar({
     handleViewSecurityAlert,
     handleViewAdvisory,
     handleViewLinear,
+    handleViewPlane,
     handleViewSentry,
   } = useContextViewer({
     activeSessionId,
@@ -275,6 +287,13 @@ export const ChatToolbar = memo(function ChatToolbar({
     worktreeId,
     projectId,
   })
+
+  const { data: loadedPlaneContexts = EMPTY_PLANE_CONTEXTS } =
+    useLoadedPlaneWorkItemContexts(
+      activeSessionId ?? null,
+      worktreeId ?? null,
+      projectId ?? null
+    )
 
   const handleModelChange = useCallback(
     (value: string) => {
@@ -471,6 +490,42 @@ export const ChatToolbar = memo(function ChatToolbar({
         onConfirm={executeRevertLastCommit}
       />
 
+      {threadDetailsSlot &&
+        createPortal(
+          <ThreadDetailsButton
+            worktreeId={worktreeId}
+            prUrl={prUrl}
+            prNumber={prNumber}
+            prDisplayStatus={displayStatus}
+            latestUsage={sessionLatestUsage}
+            totalUsage={sessionTotalUsage}
+            contexts={buildThreadContextItems({
+              issues: loadedIssueContexts,
+              prs: loadedPRContexts,
+              discussions: loadedDiscussionContexts,
+              security: loadedSecurityContexts,
+              advisories: loadedAdvisoryContexts,
+              linear: loadedLinearContexts,
+              plane: loadedPlaneContexts,
+              sentry: loadedSentryContexts,
+              saved: attachedSavedContexts,
+              onViewIssue: handleViewIssue,
+              onViewPR: handleViewPR,
+              onViewDiscussion: handleViewDiscussion,
+              onViewSecurityAlert: handleViewSecurityAlert,
+              onViewAdvisory: handleViewAdvisory,
+              onViewLinear: handleViewLinear,
+              onViewPlane: handleViewPlane,
+              onViewSentry: handleViewSentry,
+              onViewSavedContext: handleViewSavedContext,
+            })}
+            availableMcpServers={availableMcpServers}
+            enabledMcpServers={enabledMcpServers}
+            onOpen={checkHealth}
+          />,
+          threadDetailsSlot
+        )}
+
       <div className="@container flex px-4 py-2 md:px-6">
         <div className="flex w-full min-w-0 flex-nowrap items-center overflow-x-auto whitespace-nowrap bg-transparent scrollbar-hide">
           {selectedBackend === 'devin' && (
@@ -482,11 +537,6 @@ export const ChatToolbar = memo(function ChatToolbar({
             />
           )}
           <div className={zenMode ? 'hidden' : 'contents'}>
-            <DockBurgerButton
-              activeMcpCount={activeMcpCount}
-              className="flex @xl:hidden"
-            />
-
             {onOpenMagicModal && (
               <MobileToolbarMenu
                 isDisabled={false}
@@ -535,6 +585,10 @@ export const ChatToolbar = memo(function ChatToolbar({
               handleProviderChange={handleProviderChange}
               handleEffortLevelChange={handleEffortLevelChange}
               handleThinkingLevelChange={handleThinkingLevelChange}
+              sessionId={activeSessionId}
+              executionMode={executionMode}
+              availableExecutionModes={availableExecutionModes}
+              onSetExecutionMode={onSetExecutionMode}
               ref={mobileSettingsMenuRef}
               loadedIssueContexts={loadedIssueContexts}
               loadedPRContexts={loadedPRContexts}
@@ -542,6 +596,7 @@ export const ChatToolbar = memo(function ChatToolbar({
               loadedSecurityContexts={loadedSecurityContexts}
               loadedAdvisoryContexts={loadedAdvisoryContexts}
               loadedLinearContexts={loadedLinearContexts}
+              loadedPlaneContexts={loadedPlaneContexts}
               loadedSentryContexts={loadedSentryContexts}
               attachedSavedContexts={attachedSavedContexts}
               handleViewIssue={handleViewIssue}
@@ -550,6 +605,7 @@ export const ChatToolbar = memo(function ChatToolbar({
               handleViewSecurityAlert={handleViewSecurityAlert}
               handleViewAdvisory={handleViewAdvisory}
               handleViewLinear={handleViewLinear}
+              handleViewPlane={handleViewPlane}
               handleViewSentry={handleViewSentry}
               handleViewSavedContext={handleViewSavedContext}
               availableMcpServers={availableMcpServers}
@@ -561,6 +617,7 @@ export const ChatToolbar = memo(function ChatToolbar({
               prDisplayStatus={displayStatus}
               worktreeId={worktreeId}
               onAttach={onAttach}
+              onLoadContext={onLoadContext}
               runScripts={runScripts}
               onRunCommand={onRunCommand}
               packageScripts={packageScripts}
@@ -587,16 +644,19 @@ export const ChatToolbar = memo(function ChatToolbar({
               />
             )}
 
-            <ExecutionModeDropdown
-              backend={selectedBackend}
-              sessionId={activeSessionId}
-              executionMode={executionMode}
-              availableModes={availableExecutionModes}
-              onSetExecutionMode={onSetExecutionMode}
-              className="flex @xl:hidden shrink-0"
-              align="end"
-              iconOnly
-            />
+            {!isMobile && (
+              <ExecutionModeDropdown
+                backend={selectedBackend}
+                sessionId={activeSessionId}
+                executionMode={executionMode}
+                availableModes={availableExecutionModes}
+                onSetExecutionMode={onSetExecutionMode}
+                className="flex @xl:hidden shrink-0"
+                align="end"
+                iconOnly
+                onCloseAutoFocus={focusChatInputOnClose}
+              />
+            )}
 
             <DesktopToolbarControls
               activeSessionId={activeSessionId}
@@ -623,7 +683,6 @@ export const ChatToolbar = memo(function ChatToolbar({
               worktreeId={worktreeId}
               availableMcpServers={availableMcpServers}
               enabledMcpServers={enabledMcpServers}
-              activeMcpCount={activeMcpCount}
               isHealthChecking={isHealthChecking}
               mcpStatuses={mcpStatuses}
               loadedIssueContexts={loadedIssueContexts}
@@ -632,13 +691,10 @@ export const ChatToolbar = memo(function ChatToolbar({
               loadedSecurityContexts={loadedSecurityContexts}
               loadedAdvisoryContexts={loadedAdvisoryContexts}
               loadedLinearContexts={loadedLinearContexts}
+              loadedPlaneContexts={loadedPlaneContexts}
               loadedSentryContexts={loadedSentryContexts}
               attachedSavedContexts={attachedSavedContexts}
-              providerDropdownOpen={providerDropdownOpen}
-              thinkingDropdownOpen={thinkingDropdownOpen}
               mcpDropdownOpen={mcpDropdownOpen}
-              setProviderDropdownOpen={setProviderDropdownOpen}
-              setThinkingDropdownOpen={setThinkingDropdownOpen}
               onMcpDropdownOpenChange={handleMcpDropdownOpenChange}
               onOpenMagicModal={onOpenMagicModal}
               onOpenProjectSettings={onOpenProjectSettings}
@@ -660,6 +716,7 @@ export const ChatToolbar = memo(function ChatToolbar({
               handleViewSecurityAlert={handleViewSecurityAlert}
               handleViewAdvisory={handleViewAdvisory}
               handleViewLinear={handleViewLinear}
+              handleViewPlane={handleViewPlane}
               handleViewSentry={handleViewSentry}
               handleViewSavedContext={handleViewSavedContext}
             />

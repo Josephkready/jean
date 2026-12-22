@@ -4,6 +4,7 @@ import { Markdown, headingBefore } from './markdown'
 import { PreviewDialogHost } from './preview-dialog-host'
 import { useChatStore } from '@/store/chat-store'
 import { useUIStore } from '@/store/ui-store'
+import { usePreviewStore } from '@/store/preview-store'
 
 const { mockSetRow, mockReadImage } = vi.hoisted(() => ({
   mockSetRow: vi.fn(),
@@ -554,7 +555,7 @@ describe('Markdown', () => {
     }
   )
 
-  it('renders a screenshots block as a gallery with a +N tile and lightbox', async () => {
+  it('renders a screenshots block as a card stack that opens a gallery', async () => {
     mockReadImage.mockReset()
     mockReadImage.mockImplementation(
       async (_server: unknown, _cmd: string, { path }: { path: string }) => ({
@@ -578,12 +579,9 @@ describe('Markdown', () => {
         <PreviewDialogHost />
       </>
     )
-    expect(screen.getByRole('button', { name: 'Open a.png' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Open b.png' })).toBeTruthy()
-    const more = screen.getByRole('button', {
-      name: 'Open screenshots (2 more)',
-    })
-    expect(more).toHaveTextContent('+2')
+    const stack = screen.getByRole('button', { name: 'Open 5 screenshots' })
+    expect(screen.getByText('5 images')).toBeTruthy()
+    // Only the front card and two back cards load
     expect(mockReadImage).toHaveBeenCalledWith('remote-1', 'read_file_base64', {
       path: '/tmp/c.png',
     })
@@ -593,15 +591,43 @@ describe('Markdown', () => {
       { path: '/tmp/d.png' }
     )
 
-    fireEvent.click(more)
-    expect(await screen.findByText('3 / 5 · c.png')).toBeTruthy()
+    fireEvent.click(stack)
+    expect(await screen.findByText('1 / 5')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Next screenshot' }))
-    expect(screen.getByText('4 / 5 · d.png')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Next screenshot' }))
+    expect(screen.getByText('2 / 5')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Previous screenshot' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Previous screenshot' }))
+    expect(screen.getByText('5 / 5')).toBeTruthy()
     const last = await screen.findByAltText('e.png')
     expect(last.getAttribute('src')).toBe('https://x.dev/e.png')
-    fireEvent.click(screen.getByRole('button', { name: 'Next screenshot' }))
-    expect(screen.getByText('1 / 5 · a.png')).toBeTruthy()
+
+    // Arrow keys step while open, and reach the app again after close
+    const right = () => fireEvent.keyDown(document.body, { key: 'ArrowRight' })
+    expect(right()).toBe(false)
+    expect(screen.getByText('1 / 5')).toBeTruthy()
+    act(() => usePreviewStore.getState().closePreview())
+    expect(right()).toBe(true)
+  })
+
+  it('opens content images full screen but keeps small icons inline', async () => {
+    act(() => usePreviewStore.getState().closePreview())
+    render(
+      <>
+        <Markdown>
+          {
+            'Icon <img src="https://x.dev/icon.svg" width="16" height="16" alt="icon">\n\n<img src="https://x.dev/shot.png" width="1330" height="708" alt="Shot">'
+          }
+        </Markdown>
+        <PreviewDialogHost />
+      </>
+    )
+    expect(
+      screen.queryByRole('button', { name: 'Open image: icon' })
+    ).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open image: Shot' }))
+    const preview = await screen.findByAltText('shot.png')
+    expect(preview.getAttribute('src')).toBe('https://x.dev/shot.png')
   })
 
   it('does not display the previous server image after switching sessions', async () => {

@@ -386,6 +386,14 @@ fn merge_pi_line(response: &mut PiResponse, value: &Value) {
 
     let event_type = value.get("type").and_then(Value::as_str).unwrap_or("");
     match event_type {
+        // Written by Jean when the PI host accepts a steer (`steer_pi_turn`).
+        "steered_user_message" => {
+            if let Some(text) = value.get("text").and_then(Value::as_str) {
+                response.content_blocks.push(ContentBlock::UserInput {
+                    text: text.to_string(),
+                });
+            }
+        }
         "message" => {
             let Some(message) = value.get("message") else {
                 return;
@@ -646,16 +654,37 @@ fn auto_compaction_rpc_line(enabled: Option<bool>) -> String {
         .unwrap_or_default()
 }
 
-fn pi_line_is_completion_result(line: &str) -> bool {
+/// Whether a PI RPC stdout line ends the Jean run, so the host can stop PI.
+///
+/// `agent_end` only ends one low-level agent run: PI can still retry,
+/// recover from overflow, compact, or run queued follow-ups after it.
+/// `agent_settled` (PI 0.80.4+) is the documented end of all automatic work.
+/// Older PI has no `agent_settled`, so there `agent_end` ends the run unless
+/// it reports `willRetry: true`.
+/// See https://pi.dev/docs/latest/rpc and PI `docs/json.md`.
+fn pi_line_ends_run(line: &str, pi_emits_agent_settled: bool) -> bool {
+    let Ok(value) = serde_json::from_str::<Value>(line) else {
+        return false;
+    };
+    match value.get("type").and_then(Value::as_str) {
+        Some("agent_settled") => true,
+        Some("agent_end") => {
+            !pi_emits_agent_settled
+                && !value
+                    .get("willRetry")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+        }
+        _ => false,
+    }
+}
+
+/// Whether a run log line is the host's synthetic `result` marker. The host
+/// writes it after PI settles; the tailer stops on it only.
+fn pi_line_is_host_result(line: &str) -> bool {
     serde_json::from_str::<Value>(line)
         .ok()
-        .and_then(|value| {
-            value
-                .get("type")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-        .is_some_and(|event_type| event_type == "agent_end" || event_type == "result")
+        .is_some_and(|value| value.get("type").and_then(Value::as_str) == Some("result"))
 }
 
 fn pi_line_session_id(line: &str) -> Option<String> {
@@ -935,6 +964,19 @@ pub fn run_pi_rpc_host_from_args() -> Result<(), String> {
             .map_err(|e| format!("Failed to flush PI RPC get_state command: {e}"))?;
     }
 
+    // `pi --version` runs next to the RPC child, so it adds no prompt latency.
+    let version_cli = pi_cli.clone();
+    let settled_support = std::thread::spawn(move || {
+        let version = silent_command(&version_cli)
+            .arg("--version")
+            .output()
+            .ok()
+            .and_then(|o| crate::pi_cli::parse_version(&o.stdout, &o.stderr));
+        crate::pi_cli::pi_version_emits_agent_settled(version.as_deref())
+    });
+    let mut settled_support = Some(settled_support);
+    let mut pi_emits_agent_settled = false;
+
     let mut pi_session_id: Option<String> = None;
     let reader = BufReader::new(stdout);
     for line in reader.lines() {
@@ -950,7 +992,11 @@ pub fn run_pi_rpc_host_from_args() -> Result<(), String> {
             out.flush()
                 .map_err(|e| format!("Failed to flush PI output: {e}"))?;
         }
-        if pi_line_is_completion_result(&line) {
+        // Only `agent_end` needs the version; join the check on the first one.
+        if let Some(handle) = settled_support.take_if(|_| line.contains("\"agent_end\"")) {
+            pi_emits_agent_settled = handle.join().unwrap_or(false);
+        }
+        if pi_line_ends_run(&line, pi_emits_agent_settled) {
             let result = serde_json::json!({
                 "type": "result",
                 "session_id": pi_session_id,
@@ -1279,7 +1325,7 @@ pub fn tail_pi_output(
             if line.trim().is_empty() {
                 continue;
             }
-            if pi_line_is_completion_result(&line) {
+            if pi_line_is_host_result(&line) {
                 completed = true;
             }
             let Ok(value) = serde_json::from_str::<Value>(&line) else {
@@ -1373,7 +1419,7 @@ pub fn execute_pi(
     {
         let run_id = run_id_from_output_file(output_file);
         let resume_pi_session_id = usable_pi_session_id(existing_pi_session_id, session_id);
-        let pi_args = build_pi_rpc_args(
+        let mut pi_args = build_pi_rpc_args(
             session_id,
             model,
             execution_mode,
@@ -1382,6 +1428,8 @@ pub fn execute_pi(
             existing_pi_session_id,
             pi_agent_owns_policy,
         );
+        let extra = super::extra_args::extra_args_for(app, &super::types::Backend::Pi, &pi_args)?;
+        pi_args.extend(extra);
         log::info!(
             "[PI] spawning RPC host session={session_id} worktree={worktree_id} model={:?} mode={:?} policy={}",
             raw_pi_model(model),
@@ -1470,6 +1518,9 @@ pub fn execute_pi(
             system_prompt,
             pi_agent_owns_policy,
         );
+        let extra = super::extra_args::extra_args_for(app, &super::types::Backend::Pi, &args)?;
+        args.extend(extra);
+        // The prompt stays the last positional argument.
         args.push(message.to_string());
 
         log::info!(
@@ -1595,6 +1646,7 @@ pub fn execute_one_shot_pi(
     if let Some(effort) = effort_level {
         cmd.args(["--thinking", effort]);
     }
+    super::extra_args::apply_extra_args(app, &super::types::Backend::Pi, &mut cmd)?;
     cmd.arg(prompt)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -1988,10 +2040,46 @@ mod tests {
     }
 
     #[test]
-    fn pi_rpc_agent_end_counts_as_completion_result() {
-        let line = r#"{"type":"agent_end","messages":[]}"#;
+    fn pi_rpc_run_ends_at_agent_settled_not_agent_end() {
+        // Issue #966: PI 1.6 sequence for a retried 503.
+        let error = r#"{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"503 upstream connect error"}}"#;
+        let retry_end = r#"{"type":"agent_end","messages":[],"willRetry":true}"#;
+        let final_end = r#"{"type":"agent_end","messages":[],"willRetry":false}"#;
+        let settled = r#"{"type":"agent_settled","aborted":false}"#;
 
-        assert!(pi_line_is_completion_result(line));
+        assert!(!pi_line_ends_run(error, true));
+        assert!(!pi_line_ends_run(retry_end, true));
+        assert!(!pi_line_ends_run(final_end, true));
+        assert!(pi_line_ends_run(settled, true));
+    }
+
+    #[test]
+    fn pi_rpc_run_ends_at_agent_end_for_pi_without_agent_settled() {
+        assert!(pi_line_ends_run(
+            r#"{"type":"agent_end","messages":[]}"#,
+            false
+        ));
+        assert!(pi_line_ends_run(
+            r#"{"type":"agent_end","messages":[],"willRetry":false}"#,
+            false
+        ));
+        assert!(!pi_line_ends_run(
+            r#"{"type":"agent_end","messages":[],"willRetry":true}"#,
+            false
+        ));
+    }
+
+    #[test]
+    fn pi_tailer_stops_only_at_host_result_marker() {
+        assert!(pi_line_is_host_result(
+            r#"{"type":"result","session_id":"s"}"#
+        ));
+        assert!(!pi_line_is_host_result(
+            r#"{"type":"agent_end","messages":[]}"#
+        ));
+        assert!(!pi_line_is_host_result(
+            r#"{"type":"agent_settled","aborted":false}"#
+        ));
     }
 
     #[test]
@@ -2021,6 +2109,34 @@ mod tests {
         );
         assert_eq!(value.get("type").and_then(Value::as_str), Some("get_state"));
         assert!(value.get("message").is_none());
+    }
+
+    #[test]
+    fn pi_rpc_args_append_user_flags_but_keep_jean_mode_and_model() {
+        let mut args = build_pi_rpc_args(
+            "jean-session-123",
+            Some("pi/openai-codex/gpt-5.4"),
+            Some("build"),
+            None,
+            None,
+            None,
+            false,
+        );
+        let jean_len = args.len();
+        let extra = super::super::extra_args::build_extra_args(
+            Some("--no-extensions --mode json --model other --skill ./my-skill"),
+            &args,
+            &super::super::types::Backend::Pi,
+        )
+        .unwrap();
+        args.extend(extra);
+
+        assert_eq!(
+            &args[jean_len..],
+            ["--no-extensions", "--skill", "./my-skill"]
+        );
+        assert!(args.windows(2).any(|w| w == ["--mode", "rpc"]));
+        assert_eq!(args.iter().filter(|arg| *arg == "--model").count(), 1);
     }
 
     #[test]
@@ -2133,5 +2249,21 @@ mod tests {
         assert_eq!(pi_thinking_level(Some(&EffortLevel::High)), Some("high"));
         assert_eq!(pi_thinking_level(Some(&EffortLevel::Xhigh)), Some("xhigh"));
         assert_eq!(pi_thinking_level(None), None);
+    }
+
+    #[test]
+    fn history_keeps_steered_user_messages_in_order() {
+        let input = [
+            r#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Working"}}"#,
+            r#"{"type":"steered_user_message","text":"also run tests"}"#,
+            r#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Done"}}"#,
+        ]
+        .join("\n");
+
+        let blocks = parse_pi_json_stream_inner(&input).content_blocks;
+
+        assert!(matches!(&blocks[0], ContentBlock::Text { text } if text == "Working"));
+        assert!(matches!(&blocks[1], ContentBlock::UserInput { text } if text == "also run tests"));
+        assert!(matches!(&blocks[2], ContentBlock::Text { text } if text == "Done"));
     }
 }

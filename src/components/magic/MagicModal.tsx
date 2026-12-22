@@ -1,5 +1,12 @@
 import { copyActiveSessionInfo } from '@/lib/session-info'
-import { useCallback, useState, useRef, useEffect, useMemo } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useState,
+  useRef,
+  useEffect,
+  useMemo,
+} from 'react'
 import { Loader2 } from '@/components/icons/reicon'
 import {
   Dialog,
@@ -9,6 +16,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { RevertLastCommitDialog } from '@/components/shared/RevertLastCommitDialog'
+import { CloseAfterLongPress } from '@/components/magic/CloseAfterLongPress'
+import {
+  BOTTOM_SHEET_ROW_CLASS,
+  BottomSheet,
+} from '@/components/ui/bottom-sheet'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { Input } from '@/components/ui/input'
@@ -31,6 +43,7 @@ import { useAvailableKimiModels } from '@/services/kimi-cli'
 import { useAvailableAntigravityModels } from '@/services/antigravity-cli'
 import { useAvailableMuseModels } from '@/services/muse-cli'
 import { startCommitJob } from '@/services/commit-jobs'
+import { openMagicPromptInTerminal } from '@/lib/magic-prompt-session'
 import { invoke, listen } from '@/lib/transport'
 import { dismissibleToast } from '@/lib/dismissible-toast'
 import { generateId } from '@/lib/uuid'
@@ -39,6 +52,10 @@ import { notify } from '@/lib/notifications'
 import { cn } from '@/lib/utils'
 import { toastActionLabel } from '@/lib/toast-action-label'
 import { parseServerResourceKey } from '@/lib/server-resource'
+import {
+  afterSuccessCloseOptions,
+  CLOSE_AFTER_OPTIONS,
+} from '@/lib/close-session-toast-action'
 import { toast } from 'sonner'
 import {
   gitPush,
@@ -72,6 +89,8 @@ import { useInstalledBackends } from '@/hooks/useInstalledBackends'
 import {
   chatQueryKeys,
   refreshWorktreeSessionsCaches,
+  useCloseSession,
+  useRestoreSession,
   useSession,
 } from '@/services/chat'
 import {
@@ -114,6 +133,8 @@ import {
   isMagicOptionUnavailable,
   type MagicOption,
   type MagicMenuOption,
+  type MagicActionOptions,
+  type MagicOptionEventDetail,
   type MagicOptionItem,
 } from '@/components/magic/magic-options'
 
@@ -314,6 +335,24 @@ export function MagicModal() {
   // Whether MagicModal was opened from ProjectCanvasView (no active chat session)
   const isOnCanvas =
     !useChatStore(state => state.activeWorktreePath) && !sessionModalOpen
+  // A session is on screen, so a commit can close it afterwards.
+  const canCloseAfter = !isOnCanvas
+  // Desktop: while Shift is held, close-after options show "(and close)".
+  const [shiftHeld, setShiftHeld] = useState(false)
+  useEffect(() => {
+    if (!magicModalOpen) return
+    const sync = (e: KeyboardEvent) => setShiftHeld(e.shiftKey)
+    const reset = () => setShiftHeld(false)
+    window.addEventListener('keydown', sync)
+    window.addEventListener('keyup', sync)
+    window.addEventListener('blur', reset)
+    return () => {
+      window.removeEventListener('keydown', sync)
+      window.removeEventListener('keyup', sync)
+      window.removeEventListener('blur', reset)
+      reset()
+    }
+  }, [magicModalOpen])
   const pickRemoteOrRun = useRemotePicker(
     worktree?.path,
     worktree ? { worktreeId: worktree.id } : null
@@ -376,6 +415,12 @@ export function MagicModal() {
   )
 
   const queryClient = useQueryClient()
+  const { mutate: closeSession } = useCloseSession()
+  const { mutate: restoreSession } = useRestoreSession()
+  const sessionActions = useMemo(
+    () => ({ close: closeSession, restore: restoreSession }),
+    [closeSession, restoreSession]
+  )
   const selectedProjectId = useProjectsStore(state => state.selectedProjectId)
   const { data: preferences } = usePreferences(targetServerId)
   const { data: projects } = useProjects()
@@ -633,7 +678,8 @@ export function MagicModal() {
     async (
       option: MagicOption,
       override?: { backend: CliBackend; model: string },
-      reviewSource: 'ai' | 'coderabbit-cli' | 'coderabbit-pr' = 'ai'
+      reviewSource: 'ai' | 'coderabbit-cli' | 'coderabbit-pr' = 'ai',
+      closeSession = false
     ) => {
       if (!selectedWorktreeId || !worktree?.path) return
 
@@ -642,6 +688,18 @@ export function MagicModal() {
 
       const doCommit = async (isPush: boolean, remote?: string) => {
         setWorktreeLoading(selectedWorktreeId, 'commit')
+        // Offer "Close session" only when a session is on screen.
+        const chatState = useChatStore.getState()
+        const sessionVisible =
+          Boolean(chatState.activeWorktreePath) ||
+          useUIStore.getState().sessionChatModalOpen
+        const closeTarget = sessionVisible
+          ? {
+              worktreeId: selectedWorktreeId,
+              worktreePath: worktree.path,
+              sessionId: chatState.activeSessionIds[selectedWorktreeId],
+            }
+          : null
         const branch = worktree.branch ?? ''
         const { gitDiffSelectedFiles, clearGitDiffSelectedFiles } =
           useUIStore.getState()
@@ -703,9 +761,23 @@ export function MagicModal() {
                 )
               } else if (result.commit_hash) {
                 const prefix = isPush ? 'Committed and pushed' : 'Committed'
-                opToast.success(`${prefix}: ${result.message.split('\n')[0]}`)
+                opToast.success(
+                  `${prefix}: ${result.message.split('\n')[0]}`,
+                  afterSuccessCloseOptions(
+                    closeTarget,
+                    sessionActions,
+                    closeSession
+                  )
+                )
               } else {
-                opToast.success('Pushed to remote')
+                opToast.success(
+                  'Pushed to remote',
+                  afterSuccessCloseOptions(
+                    closeTarget,
+                    sessionActions,
+                    closeSession
+                  )
+                )
               }
             }
           )
@@ -991,6 +1063,60 @@ export function MagicModal() {
                 }
               )
 
+              const resolvedProvider = resolveMagicPromptProvider(
+                preferences?.magic_prompt_providers,
+                RESOLVE_CONFLICTS_PROVIDER_KEY,
+                preferences?.default_provider
+              )
+              const resolvedBackend =
+                override?.backend ??
+                resolveMagicPromptBackend(
+                  preferences?.magic_prompt_backends,
+                  RESOLVE_CONFLICTS_BACKEND_KEY,
+                  project?.default_backend ??
+                    preferences?.default_backend ??
+                    'claude'
+                ) ??
+                'claude'
+              const conflictFiles = prResult.conflicts.join('\n- ')
+              const diffSection = prResult.conflict_diff
+                ? `\n\nHere is the diff showing the conflict details:\n\n\`\`\`diff\n${prResult.conflict_diff}\n\`\`\``
+                : ''
+              const baseBranch =
+                worktree.base_branch || project?.default_branch || 'main'
+              const baseRemote = worktree.base_remote || 'origin'
+              const resolveInstructions =
+                preferences?.magic_prompts?.resolve_conflicts ??
+                DEFAULT_RESOLVE_CONFLICTS_PROMPT
+
+              const conflictPrompt = `I merged \`${baseRemote}/${baseBranch}\` into this branch to resolve PR conflicts, but there are merge conflicts.
+
+Conflicts in these files:
+- ${conflictFiles}${diffSection}
+
+${resolveInstructions}`
+
+              const terminalSession = await openMagicPromptInTerminal({
+                newSessionKind: preferences?.default_new_session_kind,
+                worktreeId: selectedWorktreeId,
+                worktreePath: worktree.path,
+                name: 'PR: resolve conflicts',
+                prompt: conflictPrompt,
+                promptBackend: resolvedBackend as CliBackend,
+                executionMode: 'yolo',
+              })
+              if (terminalSession) {
+                window.dispatchEvent(
+                  new CustomEvent('open-worktree-modal', {
+                    detail: {
+                      worktreeId: selectedWorktreeId,
+                      worktreePath: worktree.path,
+                    },
+                  })
+                )
+                return
+              }
+
               const {
                 registerWorktreePath,
                 setActiveSession,
@@ -1013,21 +1139,6 @@ export function MagicModal() {
               if (currentSessionId)
                 copySessionSettings(currentSessionId, newSession.id)
 
-              const resolvedProvider = resolveMagicPromptProvider(
-                preferences?.magic_prompt_providers,
-                RESOLVE_CONFLICTS_PROVIDER_KEY,
-                preferences?.default_provider
-              )
-              const resolvedBackend =
-                override?.backend ??
-                resolveMagicPromptBackend(
-                  preferences?.magic_prompt_backends,
-                  RESOLVE_CONFLICTS_BACKEND_KEY,
-                  project?.default_backend ??
-                    preferences?.default_backend ??
-                    'claude'
-                ) ??
-                'claude'
               const resolvedModel =
                 override?.model ??
                 preferences?.magic_prompt_models?.[
@@ -1078,24 +1189,6 @@ export function MagicModal() {
                   },
                 })
               )
-
-              const conflictFiles = prResult.conflicts.join('\n- ')
-              const diffSection = prResult.conflict_diff
-                ? `\n\nHere is the diff showing the conflict details:\n\n\`\`\`diff\n${prResult.conflict_diff}\n\`\`\``
-                : ''
-              const baseBranch =
-                worktree.base_branch || project?.default_branch || 'main'
-              const baseRemote = worktree.base_remote || 'origin'
-              const resolveInstructions =
-                preferences?.magic_prompts?.resolve_conflicts ??
-                DEFAULT_RESOLVE_CONFLICTS_PROMPT
-
-              const conflictPrompt = `I merged \`${baseRemote}/${baseBranch}\` into this branch to resolve PR conflicts, but there are merge conflicts.
-
-Conflicts in these files:
-- ${conflictFiles}${diffSection}
-
-${resolveInstructions}`
 
               setLastSentMessage(newSession.id, conflictPrompt)
               setError(newSession.id, null)
@@ -1165,6 +1258,58 @@ ${resolveInstructions}`
               }
             )
 
+            const resolvedProvider = resolveMagicPromptProvider(
+              preferences?.magic_prompt_providers,
+              RESOLVE_CONFLICTS_PROVIDER_KEY,
+              preferences?.default_provider
+            )
+            const resolvedBackend =
+              override?.backend ??
+              resolveMagicPromptBackend(
+                preferences?.magic_prompt_backends,
+                RESOLVE_CONFLICTS_BACKEND_KEY,
+                project?.default_backend ??
+                  preferences?.default_backend ??
+                  'claude'
+              ) ??
+              'claude'
+            // Build conflict resolution prompt
+            const conflictFiles = result.conflicts.join('\n- ')
+            const diffSection = result.conflict_diff
+              ? `\n\nHere is the diff showing the conflict details:\n\n\`\`\`diff\n${result.conflict_diff}\n\`\`\``
+              : ''
+            const resolveInstructions =
+              preferences?.magic_prompts?.resolve_conflicts ??
+              DEFAULT_RESOLVE_CONFLICTS_PROMPT
+
+            const conflictPrompt = `I have merge conflicts that need to be resolved.
+
+Conflicts in these files:
+- ${conflictFiles}${diffSection}
+
+${resolveInstructions}`
+
+            const terminalSession = await openMagicPromptInTerminal({
+              newSessionKind: preferences?.default_new_session_kind,
+              worktreeId: selectedWorktreeId,
+              worktreePath: worktree.path,
+              name: 'Resolve conflicts',
+              prompt: conflictPrompt,
+              promptBackend: resolvedBackend as CliBackend,
+              executionMode: 'yolo',
+            })
+            if (terminalSession) {
+              window.dispatchEvent(
+                new CustomEvent('open-worktree-modal', {
+                  detail: {
+                    worktreeId: selectedWorktreeId,
+                    worktreePath: worktree.path,
+                  },
+                })
+              )
+              return
+            }
+
             const {
               registerWorktreePath,
               setActiveSession,
@@ -1188,21 +1333,6 @@ ${resolveInstructions}`
             if (currentSessionId)
               copySessionSettings(currentSessionId, newSession.id)
 
-            const resolvedProvider = resolveMagicPromptProvider(
-              preferences?.magic_prompt_providers,
-              RESOLVE_CONFLICTS_PROVIDER_KEY,
-              preferences?.default_provider
-            )
-            const resolvedBackend =
-              override?.backend ??
-              resolveMagicPromptBackend(
-                preferences?.magic_prompt_backends,
-                RESOLVE_CONFLICTS_BACKEND_KEY,
-                project?.default_backend ??
-                  preferences?.default_backend ??
-                  'claude'
-              ) ??
-              'claude'
             const resolvedModel =
               override?.model ??
               preferences?.magic_prompt_models?.[RESOLVE_CONFLICTS_MODEL_KEY] ??
@@ -1275,22 +1405,6 @@ ${resolveInstructions}`
                 },
               })
             )
-
-            // Build conflict resolution prompt
-            const conflictFiles = result.conflicts.join('\n- ')
-            const diffSection = result.conflict_diff
-              ? `\n\nHere is the diff showing the conflict details:\n\n\`\`\`diff\n${result.conflict_diff}\n\`\`\``
-              : ''
-            const resolveInstructions =
-              preferences?.magic_prompts?.resolve_conflicts ??
-              DEFAULT_RESOLVE_CONFLICTS_PROMPT
-
-            const conflictPrompt = `I have merge conflicts that need to be resolved.
-
-Conflicts in these files:
-- ${conflictFiles}${diffSection}
-
-${resolveInstructions}`
 
             setLastSentMessage(newSession.id, conflictPrompt)
             setError(newSession.id, null)
@@ -1618,6 +1732,7 @@ ${resolveInstructions}`
       project,
       queryClient,
       pickRemoteOrRun,
+      sessionActions,
     ]
   )
 
@@ -1778,7 +1893,7 @@ ${resolveInstructions}`
   }, [executeGitDirectly, selectedWorktreeId, setMagicModalOpen])
 
   const executeAction = useCallback(
-    async (option: MagicOption) => {
+    async (option: MagicOption, options?: MagicActionOptions) => {
       // Block disabled options on canvas
       if (isOnCanvas && !CANVAS_ALLOWED_OPTIONS.has(option)) {
         return
@@ -1939,7 +2054,12 @@ ${resolveInstructions}`
 
       if (DIRECT_MAGIC_GIT_OPTIONS.has(option)) {
         setMagicModalOpen(false)
-        void executeGitDirectly(option)
+        void executeGitDirectly(
+          option,
+          undefined,
+          undefined,
+          options?.closeSession
+        )
         return
       }
 
@@ -1974,7 +2094,11 @@ ${resolveInstructions}`
 
       // Dispatch magic command for ChatWindow to handle
       window.dispatchEvent(
-        new CustomEvent('magic-command', { detail: { command: option } })
+        new CustomEvent('magic-command', {
+          detail: options?.closeSession
+            ? { command: option, closeSession: true }
+            : { command: option },
+        })
       )
 
       setMagicModalOpen(false)
@@ -1998,7 +2122,9 @@ ${resolveInstructions}`
 
   useEffect(() => {
     const handleMagicOption = (event: Event) => {
-      void executeAction((event as CustomEvent<MagicOption>).detail)
+      const detail = (event as CustomEvent<MagicOptionEventDetail>).detail
+      if (typeof detail === 'string') void executeAction(detail)
+      else void executeAction(detail.option, detail)
     }
 
     window.addEventListener('magic-option', handleMagicOption)
@@ -2012,15 +2138,17 @@ ${resolveInstructions}`
 
       // Check for direct key shortcuts (s, l, c, p, r)
       const mappedOption = KEY_TO_OPTION[key]
+      // Shift + key runs the action, then closes the session.
+      const closeSession = e.shiftKey
       if (mappedOption) {
         e.preventDefault()
-        executeAction(mappedOption)
+        executeAction(mappedOption, { closeSession })
         return
       }
 
       if (key === 'enter') {
         e.preventDefault()
-        executeAction(selectedOption)
+        executeAction(selectedOption, { closeSession })
       } else if (key === 'arrowdown' || key === 'arrowup') {
         e.preventDefault()
         const currentIndex = allOptions.indexOf(selectedOption)
@@ -2064,28 +2192,61 @@ ${resolveInstructions}`
       })
 
     return (
-      <button
-        type="button"
+      <CloseAfterLongPress
         key={option.id}
-        aria-label={mobile ? option.label : `${option.label} ${option.key}`}
-        disabled={isDisabled}
-        onClick={() => executeAction(option.id)}
-        onMouseEnter={() => setSelectedOption(option.id)}
-        className={cn(
-          'group flex w-full items-center text-left text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-          mobile
-            ? 'min-h-12 gap-2.5 rounded-lg border border-border/70 bg-muted/30 px-3 py-2.5 active:bg-accent'
-            : 'justify-between px-4 py-2',
-          isDisabled ? 'cursor-not-allowed opacity-40' : 'hover:bg-accent',
-          isSelected && !isDisabled && !mobile && 'bg-accent'
-        )}
+        enabled={mobile && canCloseAfter && CLOSE_AFTER_OPTIONS.has(option.id)}
+        label={option.label}
+        onRun={closeSession => executeAction(option.id, { closeSession })}
+        className="px-3"
       >
-        <span className="flex min-w-0 items-center gap-2.5">
-          <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="leading-tight">{option.label}</span>
-        </span>
-        {!mobile && <Kbd data-web-visible>{option.key}</Kbd>}
-      </button>
+        {({ handlers, consumeLongPress, choices }) => (
+          <Fragment>
+            <button
+              type="button"
+              {...handlers}
+              aria-label={
+                mobile ? option.label : `${option.label} ${option.key}`
+              }
+              disabled={isDisabled}
+              onClick={e => {
+                if (consumeLongPress()) return
+                executeAction(option.id, { closeSession: e.shiftKey })
+              }}
+              onMouseEnter={() => setSelectedOption(option.id)}
+              className={cn(
+                'group flex w-full items-center text-left text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                mobile
+                  ? cn(
+                      BOTTOM_SHEET_ROW_CLASS,
+                      'select-none [-webkit-touch-callout:none]'
+                    )
+                  : 'justify-between px-4 py-2',
+                isDisabled
+                  ? 'cursor-not-allowed opacity-40'
+                  : 'hover:bg-accent',
+                isSelected && !isDisabled && !mobile && 'bg-accent'
+              )}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                <span className="leading-tight">
+                  {option.label}
+                  {!mobile &&
+                    shiftHeld &&
+                    canCloseAfter &&
+                    CLOSE_AFTER_OPTIONS.has(option.id) && (
+                      <span className="block text-muted-foreground">
+                        (and close)
+                      </span>
+                    )}
+                </span>
+              </span>
+              {!mobile && <Kbd data-web-visible>{option.key}</Kbd>}
+            </button>
+            {choices}
+          </Fragment>
+        )}
+      </CloseAfterLongPress>
     )
   }
 
@@ -2109,39 +2270,47 @@ ${resolveInstructions}`
         onConfirm={confirmRevertLastCommit}
         branchName={worktree?.branch ?? worktree?.name}
       />
-      <Dialog open={magicModalOpen} onOpenChange={handleOpenChange}>
-        <DialogContent
-          ref={contentRef}
-          tabIndex={-1}
-          className="max-h-[calc(100dvh-5.5rem-env(safe-area-inset-bottom))] overflow-hidden p-0 outline-none max-md:top-auto max-md:bottom-[calc(4.5rem+env(safe-area-inset-bottom))] max-md:w-[calc(100%-1rem)] max-md:max-w-none max-md:rounded-xl sm:max-h-[min(90vh,760px)] sm:max-w-lg"
-          onOpenAutoFocus={e => {
-            e.preventDefault()
-            contentRef.current?.focus()
-          }}
-          onKeyDown={handleKeyDown}
+      {isMobile ? (
+        <BottomSheet
+          open={magicModalOpen}
+          onOpenChange={handleOpenChange}
+          title="Magic"
+          description="Git, pull request, release, and investigation actions."
         >
-          <DialogHeader className="shrink-0 border-b border-border/60 px-4 py-4 text-left sm:border-b-0 sm:pt-5 sm:pb-2">
-            <DialogTitle>Magic</DialogTitle>
-          </DialogHeader>
-
-          {isMobile ? (
-            <div
-              data-testid="magic-mobile-menu"
-              className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-3 pt-3 pb-4"
-            >
-              {magicColumns.all.map(section => (
-                <section key={section.header}>
-                  <h3 className="mb-2 px-1 text-xs text-muted-foreground">
-                    {section.header}
-                  </h3>
-                  <div className="grid grid-cols-2 gap-2">
-                    {section.options.map(option => renderOption(option, true))}
-                  </div>
-                </section>
-              ))}
-            </div>
-          ) : (
-            <div className="grid min-h-0 flex-1 grid-cols-2 overflow-y-auto pb-2">
+          <div data-testid="magic-mobile-menu">
+            {magicColumns.all.map(section => (
+              <section key={section.header} aria-label={section.header}>
+                <h3 className="px-3 pt-3 pb-1 text-xs text-muted-foreground">
+                  {section.header}
+                </h3>
+                {section.options.map(option => renderOption(option, true))}
+              </section>
+            ))}
+            {canCloseAfter && (
+              <p className="px-3 pt-3 text-xs text-muted-foreground">
+                Tip: long-press Commit, Commit &amp; Push, Commit This Session,
+                or Comment &amp; Close Issue. Jean then closes this session when
+                the action succeeds.
+              </p>
+            )}
+          </div>
+        </BottomSheet>
+      ) : (
+        <Dialog open={magicModalOpen} onOpenChange={handleOpenChange}>
+          <DialogContent
+            ref={contentRef}
+            tabIndex={-1}
+            className="max-h-[min(90vh,760px)] overflow-hidden p-0 outline-none sm:max-w-lg"
+            onOpenAutoFocus={e => {
+              e.preventDefault()
+              contentRef.current?.focus()
+            }}
+            onKeyDown={handleKeyDown}
+          >
+            <DialogHeader className="shrink-0 px-4 pt-5 pb-2 text-left">
+              <DialogTitle>Magic</DialogTitle>
+            </DialogHeader>
+            <div className="grid min-h-0 flex-auto grid-cols-2 overflow-y-auto pb-2">
               {[magicColumns.left, magicColumns.right].map(
                 (columnSections, colIndex) => (
                   <div
@@ -2164,9 +2333,9 @@ ${resolveInstructions}`
                 )
               )}
             </div>
-          )}
-        </DialogContent>
-      </Dialog>
+          </DialogContent>
+        </Dialog>
+      )}
 
       <Dialog open={linkPrDialogOpen} onOpenChange={setLinkPrDialogOpen}>
         <DialogContent className="sm:max-w-md">

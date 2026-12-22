@@ -45,6 +45,7 @@ import {
 } from '@/components/usage/usage-windows'
 import { TokenCostCard } from '@/components/usage/token-cost-card'
 import { cn } from '@/lib/utils'
+import { SettingsSection } from '../SettingsSection'
 
 /** One section per backend: icon, name, plan badge, then usage windows. */
 function UsageCard({
@@ -64,9 +65,10 @@ function UsageCard({
   children: React.ReactNode
 }) {
   return (
-    <section id={anchorId} className="space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">
+    <SettingsSection
+      anchorId={anchorId}
+      title={
+        <span className="flex items-center gap-2">
           <Icon className="size-4 shrink-0" />
           <span className="shrink-0">{title}</span>
           {subtitle ? (
@@ -74,15 +76,18 @@ function UsageCard({
               {subtitle}
             </span>
           ) : null}
-        </h3>
-        {plan ? (
+        </span>
+      }
+      actions={
+        plan ? (
           <Badge variant="subtle" className="truncate">
             {plan} plan
           </Badge>
-        ) : null}
-      </div>
-      <div className="space-y-3">{children}</div>
-    </section>
+        ) : null
+      }
+    >
+      {children}
+    </SettingsSection>
   )
 }
 
@@ -536,56 +541,60 @@ export const UsagePane: React.FC = () => {
   }
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-        <span className="min-w-0 truncate">
-          {isRefreshing ? (
-            'Refreshing…'
-          ) : latestFetchedAt > 0 ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="tabular-nums">
-                  Updated{' '}
-                  {formatCompactDuration(
-                    Math.max(0, nowMs - toEpochMs(latestFetchedAt))
-                  )}{' '}
-                  ago
-                </span>
-              </TooltipTrigger>
-              <TooltipContent>
-                {new Date(latestFetchedAt * 1000).toLocaleString()}
-              </TooltipContent>
-            </Tooltip>
-          ) : (
-            'Up to date'
-          )}
-          <span className="mx-1.5 text-border">·</span>
-          Auto-refresh every 5m
-        </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-6 shrink-0 gap-1 px-1.5 text-2xs"
-          onClick={handleRefresh}
-          disabled={isRefreshing}
-        >
-          <RefreshCw className={cn('size-3', isRefreshing && 'animate-spin')} />
-          Refresh
-        </Button>
+    <div className="space-y-10">
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-2 px-1 text-2xs text-muted-foreground">
+          <span className="min-w-0 truncate">
+            {isRefreshing ? (
+              'Refreshing…'
+            ) : latestFetchedAt > 0 ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="tabular-nums">
+                    Updated{' '}
+                    {formatCompactDuration(
+                      Math.max(0, nowMs - toEpochMs(latestFetchedAt))
+                    )}{' '}
+                    ago
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {new Date(latestFetchedAt * 1000).toLocaleString()}
+                </TooltipContent>
+              </Tooltip>
+            ) : (
+              'Up to date'
+            )}
+            <span className="mx-1.5 text-border">·</span>
+            Auto-refresh every 5m
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-6 shrink-0 gap-1 px-1.5 text-2xs"
+            onClick={handleRefresh}
+            disabled={isRefreshing}
+          >
+            <RefreshCw
+              className={cn('size-3', isRefreshing && 'animate-spin')}
+            />
+            Refresh
+          </Button>
+        </div>
+
+        {statusLoading && !hasAnyBackend ? (
+          <LoadingLine label="Checking installed backends…" />
+        ) : null}
+
+        {!statusLoading && !hasAnyBackend ? (
+          <InlineStatus>
+            No AI backends with usage are installed and signed in. Install and
+            log in to Claude, Codex, or Grok to see limits here.
+          </InlineStatus>
+        ) : null}
+
+        {hasAnyBackend ? <UsageChartLegend /> : null}
       </div>
-
-      {statusLoading && !hasAnyBackend ? (
-        <LoadingLine label="Checking installed backends…" />
-      ) : null}
-
-      {!statusLoading && !hasAnyBackend ? (
-        <InlineStatus>
-          No AI backends with usage are installed and signed in. Install and log
-          in to Claude, Codex, or Grok to see limits here.
-        </InlineStatus>
-      ) : null}
-
-      {hasAnyBackend ? <UsageChartLegend /> : null}
 
       {showClaude ? (
         <UsageCard

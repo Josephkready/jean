@@ -28,6 +28,7 @@ export type TerminalFont =
   | 'source-code-pro'
   | 'sf-mono'
   | 'system'
+  | 'custom'
 
 export const notificationSoundOptions: {
   value: NotificationSound
@@ -108,6 +109,8 @@ Investigate the loaded GitHub {issueWord} ({issueRefs})
    - Confirm that the issue is still valid, relevant, and not already resolved or superseded
    - Take the request with a grain of salt: do not assume it must be fixed or added just because it was reported
    - Check whether it is actually needed: is the bug real and reproducible, or is it user error, a misconfiguration, or expected behavior? Does the feature fit the project's scope, or does existing functionality already cover it?
+   - Check that it is a real production problem: it happens in a released version with a default or common setup, not only in a dev-only mode, a debug build, an unsupported or outdated version, or a setup that the docs tell users not to use
+   - If it claims a security problem, check that it is a real security issue: the attacker gains something they cannot already do, the preconditions are realistic, and the code is reachable from attacker-controlled input
    - Weigh the value against the cost: how many users it affects, added complexity, maintenance burden, and regression risk
    - Decide whether it makes sense to work on it now and is worth fixing or adding at all; if not, stop and explain why, and recommend a response (for example: close, ask for more information, or won't fix)
 2. Analyze the problem:
@@ -159,6 +162,8 @@ Investigate the loaded GitHub {prWord} ({prRefs})
    - Confirm that the PR is still valid, relevant, and not already merged, closed, or superseded
    - Take the PR with a grain of salt: do not assume it should be merged just because it was opened
    - Check whether it is actually needed: does it solve a real problem, fit the project's scope, and not duplicate existing functionality?
+   - Check that the problem it fixes is real in production: it happens in a released version with a default or common setup, and it is not only theoretical, dev-only, or an edge case that no real user hits
+   - If it claims a security fix, check that the vulnerability is real: the attacker gains something they cannot already do, the preconditions are realistic, and the code is reachable from attacker-controlled input
    - Weigh the value against the cost: added complexity, maintenance burden, regression risk, and the size of the change compared to its benefit
    - Decide whether it makes sense to work on it now and is worth merging at all; if not, stop and explain why, and recommend a response (for example: close, request changes, or ask for more context)
 2. Understand the changes:
@@ -481,22 +486,46 @@ Investigate the loaded security {advisoryWord} ({advisoryRefs})
 2. Understand the vulnerability:
    - What type of vulnerability is it (injection, auth bypass, XSS, etc.)?
    - What are the preconditions for exploitation?
-   - What is the severity and potential impact?
-   - Check that the advisory severity rating and CVSS score/vector match the real impact and exploitability you found; if they are too high or too low, give the correct severity, CVSS vector, and score with the reason, and update the advisory (for example \`gh api -X PATCH repos/{owner}/{repo}/security-advisories/{ghsa_id} -f cvss_vector_string=...\`, or \`-f severity=...\` when no CVSS vector is used)
+   - What is the real severity and potential impact?
 3. Locate the vulnerable code:
    - Search for the affected components, endpoints, or functions
    - Trace the vulnerable code path from entry point to impact
    - Identify all locations where the same pattern exists
-4. Develop a fix:
+4. Decide if the report is real:
+   - Check that the issue is a real security issue, not a bug, a feature request, or expected behavior
+   - Check that the attack makes sense: the attacker gains something they cannot already do (for example, a user with admin or shell access who "attacks" their own instance is not a vulnerability)
+   - Check that it affects a real production setup with default or common configuration, not only a dev-only mode, a debug build, a test file, an example, or a setup that the docs tell users not to use
+   - Check that the preconditions are realistic (no physical access, no already-compromised machine or account, no social engineering of the victim into running the attack themselves)
+   - Check that the affected code ships in a released version and is reachable from attacker-controlled input
+   - Check that the report is not a duplicate of an existing advisory, issue, or fix
+   - If the report is invalid, not reproducible, not a security issue, low-effort or AI-generated noise, or of very low impact, close the advisory with a short, polite comment that explains why, then stop:
+     - \`gh api -X POST repos/{owner}/{repo}/security-advisories/{ghsa_id}/comments -f body=...\`
+     - \`gh api -X PATCH repos/{owner}/{repo}/security-advisories/{ghsa_id} -f state=closed\`
+   - Otherwise, continue
+5. Reproduce in the real dev environment:
+   - Use the project's running dev environment (start it if it is not running) and reproduce the issue against it, not only by reading code
+   - If it does not reproduce, go back to step 4
+6. Develop a fix:
    - Address the root cause, not just the symptom
-   - Ensure the fix covers all affected code paths
+   - Fix every location with the same pattern, not only the reported one
    - Consider edge cases and bypass attempts
-5. Verify completeness:
-   - Are there similar patterns elsewhere that need the same fix?
-   - Does the fix introduce any regressions?
-   - What test cases would prove the vulnerability is resolved?
-6. Document:
-   - Summarize the vulnerability and fix for the advisory
+   - Add regression tests
+7. Verify the fix:
+   - Run the reproduction again against the real dev environment and confirm that it no longer works
+   - Search the whole codebase again and confirm that all occurrences are fixed
+   - Confirm that the fix does not introduce regressions
+8. Open a pull request with neutral wording:
+   - Rename the branch to a general name that does not reveal the vulnerability (for example \`fix/input-validation\`); if the old branch is already pushed, push the new name and delete the old remote branch
+   - Rename the worktree in Jean to the same general name with the Jean MCP \`rename_worktree\` tool, so the Jean UI does not show the old name (Jean picks up the new git branch by itself)
+   - Keep the commit messages, PR title, PR body, code comments, and test names as general as possible (for example "Improve input validation"); do not mention the GHSA ID, CVE, exploit steps, or attack details
+   - Commit, push, and open the PR
+9. Update the advisory:
+   - Accept the advisory if it is still in triage: \`gh api -X PATCH repos/{owner}/{repo}/security-advisories/{ghsa_id} -f state=draft\`
+   - Check the summary, description, affected package (ecosystem and name), vulnerable version range, patched versions, CWE IDs, and severity or CVSS vector against what you found; fix all values that are wrong or missing with \`gh api -X PATCH repos/{owner}/{repo}/security-advisories/{ghsa_id} --input <json-file>\` (the \`vulnerabilities\` field replaces the full list, so send all entries)
+   - Add a comment with the PR number and link: \`gh api -X POST repos/{owner}/{repo}/security-advisories/{ghsa_id}/comments -f body=...\`
+   - If the advisory has no CVE ID, request one: \`gh api -X POST repos/{owner}/{repo}/security-advisories/{ghsa_id}/cve\`
+10. Report:
+   - Summarize the vulnerability, the fix, the PR, and every advisory field you changed
    - Note any affected versions and migration steps
 
 </instructions>
@@ -508,6 +537,8 @@ Investigate the loaded security {advisoryWord} ({advisoryRefs})
 - Check for the same vulnerability pattern across the entire codebase, not just the reported location
 - Reference specific file paths and line numbers
 - If multiple advisories are loaded, address each one separately
+- Do not publish the advisory and do not merge the PR; the maintainer does that after review
+- If a \`gh api\` call fails (for example, missing permission), report the exact command and error and continue with the next step
 - Present found issues, gaps, risks, and recommended fixes in Markdown tables (for example: | # | Finding | Location | Impact | Recommended fix |), not long prose lists
 
 </guidelines>`
@@ -755,6 +786,11 @@ export const DEFAULT_GLOBAL_SYSTEM_PROMPT = `Always use ASD-STE100 Simplified Te
 - If a new worktree is explicitly required, use Jean's worktree features through Jean MCP/tools, not raw git worktree commands.
 - If already in a Jean worktree or base/main workspace, continue in the current workspace.
 - Do NOT change the branch of the current worktree or the base/main session (\`git checkout <branch>\`, \`git switch\`, \`git checkout -b\`, \`gh pr checkout\`, or similar) unless the user explicitly asks. Keep all work on the current branch.
+
+## Jean Links
+- Get this worktreeId and sessionId from Jean MCP \`get_current_context\`.
+- After you open a GitHub PR yourself (for example with \`gh pr create\`), call Jean MCP \`link_worktree_pr\` with the worktreeId and the PR number, so Jean shows the PR in its UI. Jean MCP \`create_pull_request\` links the PR for you.
+- After you open a GitHub issue, call Jean MCP \`link_session_issue\` with the sessionId and the issue number, so Jean shows the issue in this session.
 
 ## Jean Run Environment
 - When you need to test a running app (UI, HTTP, browser, smoke, e2e), call Jean MCP \`get_run_environments\` first (pass this worktreeId when known).
@@ -1023,13 +1059,13 @@ function makeMagicPromptModelsPreset(
   }
 }
 
-/** Codex preset: use GPT-6.1 Sol for all magic prompts */
+/** Codex preset: use GPT-6.2 Sol for all magic prompts */
 export const CODEX_DEFAULT_MAGIC_PROMPT_MODELS: MagicPromptModels =
-  makeMagicPromptModelsPreset('gpt-6.1-sol')
+  makeMagicPromptModelsPreset('gpt-6.2-sol')
 
-/** Codex fast preset: use GPT-6.1 Sol Fast for all magic prompts */
+/** Codex fast preset: use GPT-6.2 Sol Fast for all magic prompts */
 export const CODEX_FAST_DEFAULT_MAGIC_PROMPT_MODELS: MagicPromptModels =
-  makeMagicPromptModelsPreset('gpt-6.1-sol-fast')
+  makeMagicPromptModelsPreset('gpt-6.2-sol-fast')
 
 /** GPT-5.6 Codex presets for all magic prompts */
 export const CODEX_56_SOL_DEFAULT_MAGIC_PROMPT_MODELS: MagicPromptModels =
@@ -1334,6 +1370,7 @@ export interface AppPreferences {
   terminal: TerminalApp // Terminal app: 'terminal' | 'warp' | 'ghostty' | 'kitty' | 'iterm2' | 'powershell' | 'windows-terminal'
   terminal_renderer?: TerminalRenderer // Embedded terminal renderer: 'xterm' or 'ghostty-web' (experimental)
   terminal_font?: TerminalFont // Embedded terminal font
+  terminal_font_custom?: string | null // Font family used when terminal_font is 'custom'
   terminal_font_size?: number // Embedded terminal font size in pixels
   editor: EditorApp // Editor app: 'zed' | 'vscode' | 'vscodium' | 'cursor' | 'xcode' | 'intellij'
   open_in: OpenInDefault // Default Open In action: 'editor' | 'terminal' | 'finder' | 'github'
@@ -1352,7 +1389,6 @@ export interface AppPreferences {
   applied_keybinding_migrations?: string[]
   syntax_theme_dark: SyntaxTheme // Syntax highlighting theme for dark mode
   syntax_theme_light: SyntaxTheme // Syntax highlighting theme for light mode
-  sidebar_hover_open_enabled?: boolean // Temporarily reveal the collapsed desktop sidebar from the left screen edge
   keep_ai_servers_warm?: boolean // Keep Codex/OpenCode servers alive briefly between requests
   magic_prompts: MagicPrompts // Customizable prompts for AI-powered features
   magic_prompt_models: MagicPromptModels // Per-prompt model overrides
@@ -1377,7 +1413,6 @@ export interface AppPreferences {
   auto_pull_base_branch: boolean // Auto-pull base branch before creating a new worktree
   auto_delete_worktree_on_pr_merged?: boolean // Delete a worktree when its linked PR is merged
   debug_mode_enabled: boolean // Show debug panel in chat sessions
-  agents_enabled?: boolean // Experimental: show the Agents tab
   default_enabled_mcp_servers: string[] // MCP server names enabled by default (empty = none)
   known_mcp_servers: string[] // All MCP server names ever seen (prevents re-enabling user-disabled servers)
   has_seen_feature_tour: boolean // Whether user has seen the feature tour onboarding
@@ -1435,6 +1470,7 @@ export interface AppPreferences {
   pi_auto_steer_enabled: boolean // Steer prompts into a running PI turn instead of queueing (default: false)
   pi_agent_owns_policy: boolean // Let PI own tools, extensions, and system/project instructions
   claude_auto_steer_enabled: boolean // Steer prompts into a running Claude turn via the detached host (Unix only, default: false)
+  cli_extra_args: Partial<Record<CliBackend, string>> // Extra CLI flags per backend, split with shell-words rules (issue #335)
   claude_auto_compact_window: string | null // Claude `--autocompact` value ('auto', '200k'..'1M'); null = Claude's own setting
   codex_auto_compact_token_limit: number | null // Codex `model_auto_compact_token_limit`; null = Codex's own setting
   opencode_auto_compact: boolean | null // OpenCode `compaction.auto`; null = OpenCode's own setting
@@ -1453,6 +1489,9 @@ export interface AppPreferences {
   yolo_effort_level: string | null // Effort level override for yolo mode (Claude adaptive / Codex), null = use session effort
   linear_api_key: string | null // Global Linear personal API key (inherited by all projects)
   sentry_auth_token?: string | null // Global Sentry auth token (inherited by all projects)
+  plane_api_key?: string | null // Global Plane API key (inherited by all projects)
+  plane_workspace_slug?: string | null // Global Plane workspace slug
+  plane_base_url?: string | null // Plane API base URL, null = Plane Cloud
   magic_models_auto_initialized: boolean // Whether magic prompt models were auto-set based on installed backends
   commit_close_issue?: boolean // Commit magic: add "Closes #N" for the worktree's linked GitHub issue
   claude_cli_source: 'jean' | 'path' // Claude CLI source: 'jean' (managed) or 'path' (system PATH)
@@ -2149,6 +2188,10 @@ export const effortLevelOptions: {
 // Codex Types
 // =============================================================================
 export type CodexModel =
+  | 'gpt-6.2-sol'
+  | 'gpt-6.2-sol-fast'
+  | 'gpt-6.2-astra'
+  | 'gpt-6.2-astra-fast'
   | 'gpt-6.1-sol'
   | 'gpt-6.1-sol-fast'
   | 'gpt-6.1-terra'
@@ -2181,6 +2224,8 @@ export type CodexModel =
 // Codex models that support fast service tier. Fast mode is exposed via a
 // separate UI toggle, not as standalone dropdown entries.
 export const CODEX_FAST_MODEL_MAP = {
+  'gpt-6.2-sol': 'gpt-6.2-sol-fast',
+  'gpt-6.2-astra': 'gpt-6.2-astra-fast',
   'gpt-6.1-sol': 'gpt-6.1-sol-fast',
   'gpt-6.1-terra': 'gpt-6.1-terra-fast',
   'gpt-6-astra': 'gpt-6-astra-fast',
@@ -2231,6 +2276,8 @@ export function getCodexFastInfo(model: string): CodexFastInfo {
 }
 
 export const codexModelOptions: { value: CodexModel; label: string }[] = [
+  { value: 'gpt-6.2-sol', label: 'GPT 6.2 Sol' },
+  { value: 'gpt-6.2-astra', label: 'GPT 6.2 Astra' },
   { value: 'gpt-6.1-sol', label: 'GPT 6.1 Sol' },
   { value: 'gpt-6.1-terra', label: 'GPT 6.1 Terra' },
   { value: 'gpt-6-astra', label: 'GPT 6 Astra' },
@@ -2254,6 +2301,10 @@ export const codexDefaultModelOptions: {
   value: CodexModel
   label: string
 }[] = [
+  { value: 'gpt-6.2-sol', label: 'GPT 6.2 Sol' },
+  { value: 'gpt-6.2-sol-fast', label: 'GPT 6.2 Sol Fast' },
+  { value: 'gpt-6.2-astra', label: 'GPT 6.2 Astra' },
+  { value: 'gpt-6.2-astra-fast', label: 'GPT 6.2 Astra Fast' },
   { value: 'gpt-6.1-sol', label: 'GPT 6.1 Sol' },
   { value: 'gpt-6.1-sol-fast', label: 'GPT 6.1 Sol Fast' },
   { value: 'gpt-6.1-terra', label: 'GPT 6.1 Terra' },
@@ -2280,6 +2331,8 @@ export const codexDefaultModelOptions: {
     option =>
       // react-doctor-disable-next-line react-doctor/js-set-map-lookups -- runs once at module load over a short model list
       ![
+        'gpt-6.2-sol',
+        'gpt-6.2-astra',
         'gpt-6.1-sol',
         'gpt-6.1-terra',
         'gpt-6-astra',
@@ -2320,7 +2373,7 @@ export function normalizeCodexModel(model: string): CodexModel {
     ]
   }
 
-  return isCodexModel(model) ? model : 'gpt-6.1-sol'
+  return isCodexModel(model) ? model : 'gpt-6.2-sol'
 }
 
 export type CodexReasoningEffort = string
@@ -2723,6 +2776,7 @@ export const terminalFontOptions: { value: TerminalFont; label: string }[] = [
   { value: 'source-code-pro', label: 'Source Code Pro' },
   { value: 'sf-mono', label: 'SF Mono / Menlo' },
   { value: 'system', label: 'System Monospace' },
+  { value: 'custom', label: 'Custom font…' },
 ]
 
 // Syntax highlighting themes (from shiki bundled themes)
@@ -2789,13 +2843,14 @@ export function getEditorLabel(editor: EditorApp | undefined): string {
 }
 
 export const defaultPreferences: AppPreferences = {
-  theme: 'system',
+  theme: 'dark',
   selected_model: 'claude-opus-5-5',
   thinking_level: 'ultrathink',
   default_effort_level: 'high',
   terminal: isServerWindows() ? 'powershell' : 'terminal',
   terminal_renderer: 'xterm',
   terminal_font: 'jetbrains-mono',
+  terminal_font_custom: null,
   terminal_font_size: 13,
   editor: 'zed',
   open_in: 'editor',
@@ -2812,7 +2867,6 @@ export const defaultPreferences: AppPreferences = {
   applied_keybinding_migrations: [],
   syntax_theme_dark: 'vitesse-black',
   syntax_theme_light: 'github-light',
-  sidebar_hover_open_enabled: false, // Default: off (opt-in)
   keep_ai_servers_warm: true, // Default: enabled for faster follow-up requests
   magic_prompts: DEFAULT_MAGIC_PROMPTS,
   magic_prompt_models: DEFAULT_MAGIC_PROMPT_MODELS,
@@ -2837,7 +2891,6 @@ export const defaultPreferences: AppPreferences = {
   auto_pull_base_branch: true, // Default: enabled
   auto_delete_worktree_on_pr_merged: false, // Default: disabled (fork)
   debug_mode_enabled: false, // Default: disabled
-  agents_enabled: false, // Default: disabled (experimental)
   default_enabled_mcp_servers: [], // Default: no MCP servers enabled
   known_mcp_servers: [], // Default: no known servers
   has_seen_feature_tour: false, // Default: not seen
@@ -2865,7 +2918,7 @@ export const defaultPreferences: AppPreferences = {
   default_execution_mode: 'yolo', // Default: Full access
   default_backend: 'claude', // Default: Claude
   default_new_session_kind: 'chat', // Default: Jean Chat for CMD+T
-  selected_codex_model: 'gpt-6.1-sol', // Default: latest Codex model
+  selected_codex_model: 'gpt-6.2-sol', // Default: latest Codex model
   selected_opencode_model: 'opencode/gpt-6.1-sol', // Default OpenCode model
   selected_cursor_model: 'cursor/auto', // Default Cursor model
   selected_pi_model: 'pi/sonnet', // Default PI model
@@ -2884,6 +2937,7 @@ export const defaultPreferences: AppPreferences = {
   pi_auto_steer_enabled: false, // Default: queue while PI is running
   pi_agent_owns_policy: false, // Default: Jean maps execution modes and injects its system prompt
   claude_auto_steer_enabled: false, // Default: queue while Claude is running
+  cli_extra_args: {},
   claude_auto_compact_window: null, // Default: use Claude's own auto-compact setting
   codex_auto_compact_token_limit: null, // Default: use Codex's own auto-compact setting
   opencode_auto_compact: null, // Default: use OpenCode's own auto-compact setting

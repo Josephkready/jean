@@ -134,7 +134,9 @@ function ToolErrorBadge({ compact }: { compact?: boolean }) {
     <span
       className={cn(
         'inline-flex shrink-0 items-center gap-0.5 text-destructive/80',
-        compact ? 'text-[0.625rem]' : 'text-[0.6875rem]'
+        compact
+          ? 'text-[length:calc(var(--chat-font-size)*0.625)]'
+          : 'text-[length:calc(var(--chat-font-size)*0.6875)]'
       )}
     >
       <XCircle className={compact ? 'h-2.5 w-2.5' : 'h-3 w-3'} />
@@ -566,10 +568,10 @@ export const TOOL_CALL_SUB_ROW_CLASS =
 export const TOOL_CALL_LABEL_CLASS = 'min-w-0 truncate font-medium'
 
 export const TOOL_CALL_DETAIL_PILL_CLASS =
-  'min-w-0 max-w-[55%] sm:max-w-full truncate rounded px-1 text-[0.6875rem] font-sans leading-none'
+  'min-w-0 max-w-[55%] sm:max-w-full truncate rounded px-1 text-[length:calc(var(--chat-font-size)*0.6875)] font-sans leading-none'
 
 export const TOOL_CALL_SUB_DETAIL_PILL_CLASS =
-  'min-w-0 max-w-[55%] sm:max-w-full truncate rounded px-0.5 text-[0.625rem] font-sans leading-none'
+  'min-w-0 max-w-[55%] sm:max-w-full truncate rounded px-0.5 text-[length:calc(var(--chat-font-size)*0.625)] font-sans leading-none'
 
 interface ToolCallInlineProps {
   toolCall: ToolCall
@@ -632,7 +634,7 @@ export const ToolCallInline = memo(function ToolCallInline({
                 type="button"
                 onClick={handleFileClick}
                 aria-label={`Open ${typeof detail === 'string' ? detail : filePath}`}
-                className="inline-flex shrink-0 items-center rounded p-0.5 hover:bg-primary/20 hover:text-primary transition-colors"
+                className="inline-flex shrink-0 items-center rounded p-0.5 hover:bg-primary/20 hover:text-foreground transition-colors"
               >
                 <ExternalLink className="h-3 w-3 opacity-60" />
               </button>
@@ -660,7 +662,7 @@ export const ToolCallInline = memo(function ToolCallInline({
             {shouldRenderRawOutput(toolCall) && (
               <>
                 <div className="border-t border-border/30 my-2" />
-                <div className="text-xs text-muted-foreground/60 mb-1">
+                <div className="text-xs text-muted-foreground mb-1">
                   Output:
                 </div>
                 <pre className="max-h-64 overflow-auto whitespace-pre-wrap text-xs font-mono text-foreground/80 bg-muted/50 rounded p-2">
@@ -738,7 +740,7 @@ export const TaskCallInline = memo(function TaskCallInline({
           {isToolCallError(taskToolCall) ? <ToolErrorBadge /> : null}
           {/* Show sub-tool count badge */}
           {subToolCalls.length > 0 && (
-            <span className="ml-auto shrink-0 text-xs text-muted-foreground/60">
+            <span className="ml-auto shrink-0 text-xs text-muted-foreground">
               {subToolCalls.length} tool{subToolCalls.length === 1 ? '' : 's'}
             </span>
           )}
@@ -857,7 +859,7 @@ export function TaskCallDetails({
           )}
         </div>
       ) : (
-        <p className="text-xs text-muted-foreground/60 italic">
+        <p className="text-xs text-muted-foreground italic">
           No sub-tools recorded
         </p>
       )}
@@ -865,7 +867,7 @@ export function TaskCallDetails({
       {report && (
         <div className="space-y-1">
           <div className="border-t border-border/30" />
-          <div className="text-xs text-muted-foreground/60">Report:</div>
+          <div className="text-xs text-muted-foreground">Report:</div>
           <div className="max-h-64 overflow-y-auto text-xs text-foreground/80 bg-muted/50 rounded p-2">
             <Markdown variant="tool-call">{report}</Markdown>
           </div>
@@ -1002,7 +1004,7 @@ function SubThinkingItem({ thinking }: SubThinkingItemProps) {
         </CollapsibleTrigger>
         <CollapsibleContent>
           <div className="border-t border-border/30 px-2 py-1.5">
-            <div className="pl-2 border-l-2 border-border text-[0.625rem] text-muted-foreground/70">
+            <div className="pl-2 border-l-2 border-border text-[length:calc(var(--chat-font-size)*0.625)] text-muted-foreground/70">
               <Markdown variant="tool-call">{thinking}</Markdown>
             </div>
           </div>
@@ -1060,7 +1062,7 @@ const SubToolItem = memo(function SubToolItem({
                 type="button"
                 onClick={handleFileClick}
                 aria-label={`Open ${typeof detail === 'string' ? detail : filePath}`}
-                className="inline-flex shrink-0 items-center rounded p-0.5 hover:bg-primary/20 hover:text-primary transition-colors"
+                className="inline-flex shrink-0 items-center rounded p-0.5 hover:bg-primary/20 hover:text-foreground transition-colors"
               >
                 <ExternalLink className="h-2.5 w-2.5 opacity-60" />
               </button>
@@ -1078,16 +1080,16 @@ const SubToolItem = memo(function SubToolItem({
         </CollapsibleTrigger>
         <CollapsibleContent>
           <div className="border-t border-border/30 px-2 py-1.5">
-            <div className="whitespace-pre-wrap text-[0.625rem] text-muted-foreground/70">
+            <div className="whitespace-pre-wrap text-[length:calc(var(--chat-font-size)*0.625)] text-muted-foreground/70">
               {expandedContent}
             </div>
             {shouldRenderRawOutput(toolCall) && (
               <>
                 <div className="border-t border-border/20 my-1.5" />
-                <div className="text-[0.625rem] text-muted-foreground/50 mb-0.5">
+                <div className="text-[length:calc(var(--chat-font-size)*0.625)] text-muted-foreground mb-0.5">
                   Output:
                 </div>
-                <pre className="max-h-40 overflow-auto whitespace-pre-wrap text-[0.625rem] font-mono text-foreground/70 bg-muted/30 rounded p-1.5">
+                <pre className="max-h-40 overflow-auto whitespace-pre-wrap text-[length:calc(var(--chat-font-size)*0.625)] font-mono text-foreground/70 bg-muted/30 rounded p-1.5">
                   {toolCall.output}
                 </pre>
               </>
@@ -1166,11 +1168,11 @@ function FileChangeDiffView({ input }: { input: unknown }) {
               <span className="font-mono truncate text-muted-foreground">
                 {filename}
               </span>
-              <span className="text-[0.625rem] uppercase tracking-wide font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+              <span className="text-[length:calc(var(--chat-font-size)*0.625)] uppercase tracking-wide font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
                 {changeType}
               </span>
               {change.kind?.move_path && (
-                <span className="text-muted-foreground/60 truncate">
+                <span className="text-muted-foreground truncate">
                   → {getFilename(change.kind.move_path)}
                 </span>
               )}
@@ -1178,7 +1180,7 @@ function FileChangeDiffView({ input }: { input: unknown }) {
             {change.diff ? (
               <InlineFileDiff patch={change.diff} filePath={change.path} />
             ) : (
-              <div className="text-muted-foreground/50 italic">
+              <div className="text-muted-foreground italic">
                 No diff available
               </div>
             )}
@@ -1663,9 +1665,7 @@ function getToolDisplay(toolCall: ToolCall): ToolDisplay {
           <div className="space-y-2">
             <div className="whitespace-pre-wrap">{header}</div>
             <div>
-              <div className="text-xs text-muted-foreground/60 mb-1">
-                Output:
-              </div>
+              <div className="text-xs text-muted-foreground mb-1">Output:</div>
               <pre className="max-h-64 overflow-auto whitespace-pre-wrap text-xs font-mono text-foreground/80 bg-muted/50 rounded p-2">
                 {output}
               </pre>
@@ -1862,7 +1862,7 @@ function getToolDisplay(toolCall: ToolCall): ToolDisplay {
                   ) : active ? (
                     <WorkingWaveform className="w-3.5 justify-center" />
                   ) : (
-                    <Circle className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50" />
+                    <Circle className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                   )}
                   <span
                     className={
@@ -1902,7 +1902,7 @@ function getToolDisplay(toolCall: ToolCall): ToolDisplay {
                 {item.completed ? (
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
                 ) : (
-                  <Circle className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50" />
+                  <Circle className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 )}
                 <span
                   className={
