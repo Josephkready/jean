@@ -10,10 +10,10 @@ takes a few seconds").
 `scripts/measure-pwa-load.mjs` drives a real browser through the phone flow
 and prints medians:
 
-| Scenario | What it times |
-| --- | --- |
-| `cold` | empty cache: open URL → shell → tap project → rows → tap row → composer |
-| `warm` | reload with a warm cache (a PWA relaunch); notes whether the last chat reopened by itself |
+| Scenario | What it times                                                                                                                                                                                                                                                                                                              |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cold`   | empty cache: open URL → shell → tap project → rows → tap row → composer                                                                                                                                                                                                                                                    |
+| `warm`   | reload with a warm cache (a PWA relaunch); notes whether the last chat reopened by itself                                                                                                                                                                                                                                  |
 | `resume` | composer open, the WebSocket drops (iOS does this whenever the PWA goes to the background), the server is unreachable for `--drop-ms`, then: time until the composer is usable again (`backToUsableMs`), until the "Reconnecting…" pill is gone (`backToPillGoneMs`), blocking overlay time, and whether the page reloaded |
 
 "Usable" means the composer (`[data-chat-input]`) is visible, no full-screen
@@ -49,21 +49,21 @@ Stop the sandbox by its own PID (and the `codex app-server` it starts); never
 
 Median of 5 runs, 180 ms RTT, 20 Mbit/s, 2× CPU, against a copy of real data.
 
-| | before | after |
-| --- | --- | --- |
-| resume: network back → can send | 2.4 s, then a full page reload (5/5) | **0.8 s**, no reload (0/5) |
-| warm reopen → can send | 0.8 s **plus two taps** (last chat not restored) | **0.7 s, no taps** (last chat restored 5/5) |
-| cold: open → can send | 3.2 s | 3.1 s |
-| eager JS on first load | 2.07 MB | 1.41 MB |
+|                                 | before                                           | after                                       |
+| ------------------------------- | ------------------------------------------------ | ------------------------------------------- |
+| resume: network back → can send | 2.4 s, then a full page reload (5/5)             | **0.8 s**, no reload (0/5)                  |
+| warm reopen → can send          | 0.8 s **plus two taps** (last chat not restored) | **0.7 s, no taps** (last chat restored 5/5) |
+| cold: open → can send           | 3.2 s                                            | 3.1 s                                       |
+| eager JS on first load          | 2.07 MB                                          | 1.41 MB                                     |
 
 ### Issue #81 (2026-12-16)
 
 Median of 5 runs, 180 ms RTT, `--drop-ms 800`, same sandbox data, the
 deployed build against this change:
 
-| resume | before | after |
-| --- | --- | --- |
-| network back → can send | 1118 ms | **937 ms** |
+| resume                   | before  | after       |
+| ------------------------ | ------- | ----------- |
+| network back → can send  | 1118 ms | **937 ms**  |
 | network back → pill gone | 1533 ms | **1127 ms** |
 
 The harness talks plain HTTP to localhost, so it does not count the TCP+TLS
@@ -75,12 +75,12 @@ handshake the sign-in probe needs on a phone after a suspend, nor the up to
 Median of 5 runs, deployed build against this change, WebSocket limited to
 20 Mbit/s, counted until 15 s after the composer is usable:
 
-| cold open | before | after |
-| --- | --- | --- |
-| WebSocket data received | 724 KB | **114 KB** |
-| browser main-thread work | 959 ms | **574 ms** |
-| commands sent | 114 | **75** |
-| open → can send | 3.5 s | 3.4 s (no clear change) |
+| cold open                | before | after                   |
+| ------------------------ | ------ | ----------------------- |
+| WebSocket data received  | 724 KB | **114 KB**              |
+| browser main-thread work | 959 ms | **574 ms**              |
+| commands sent            | 114    | **75**                  |
+| open → can send          | 3.5 s  | 3.4 s (no clear change) |
 
 While the socket is down, web access keeps the last data on screen under a
 small "Reconnecting…" pill (`ReconnectingPill`) that appears only after 1.5 s,
