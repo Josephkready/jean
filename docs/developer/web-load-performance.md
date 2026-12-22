@@ -70,6 +70,18 @@ The harness talks plain HTTP to localhost, so it does not count the TCP+TLS
 handshake the sign-in probe needs on a phone after a suspend, nor the up to
 1.5 s wake check on a frozen socket. Real reopens gain more.
 
+### Unused feature probes (2026-12-21)
+
+Median of 5 runs, deployed build against this change, WebSocket limited to
+20 Mbit/s, counted until 15 s after the composer is usable:
+
+| cold open | before | after |
+| --- | --- | --- |
+| WebSocket data received | 724 KB | **114 KB** |
+| browser main-thread work | 959 ms | **574 ms** |
+| commands sent | 114 | **75** |
+| open → can send | 3.5 s | 3.4 s (no clear change) |
+
 While the socket is down, web access keeps the last data on screen under a
 small "Reconnecting…" pill (`ReconnectingPill`) that appears only after 1.5 s,
 so most resumes show nothing. A view chunk that is still loading shows an
@@ -98,6 +110,15 @@ in-area spinner (`ViewLoading` in `MainWindowContent`), not the full-screen
   backgrounded PWA, so `sessionStorage` is not enough. Closing the chat clears
   the record. When a restore is pending, the canvas and session modal chunks
   start loading at module evaluation, in parallel with `/api/init`.
+- **Probe only active backends.** Each status, auth or model probe starts a CLI
+  on the server. `useInstalledBackends` and `useBackendAuthStatuses` skip
+  backends that are hidden in Settings → Backends (`active_backends`, see
+  `src/lib/active-backends.ts`). Pass `include` with the backend of the open
+  session, or sending from it is blocked. Only the settings pane uses `all`.
+- **Load data that only a menu shows when that menu opens.** Checkpoint lists
+  (up to 1.9 MB), the `@` file list (550 KB), security alerts, and on phones the
+  discussion, security, Sentry and saved context lists. CLI update checks run
+  only in the desktop app.
 - **Keep rarely used surfaces out of the boot path.** The command palette (and
   the settings search it pulls in), the agents page, the session modal and
   terminal are lazy. See "Lazy views and modals" and "Icon chunk" in
