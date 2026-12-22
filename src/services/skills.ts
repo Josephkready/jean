@@ -173,29 +173,43 @@ export function useAllBackendSkills(
   installedBackends?: CliBackend[],
   enabled = true
 ): BackendSkillsGroup[] {
+  const canLoad = (backend: CliBackend) =>
+    enabled && !!installedBackends?.includes(backend)
   const claudeSkills = useQuery({
     ...skillQueries.claudeSkills(worktreeId, worktreePath),
-    enabled,
+    enabled: canLoad('claude'),
   })
   const claudeCommands = useQuery({
     ...skillQueries.claudeCommands(worktreeId, worktreePath),
-    enabled,
+    enabled: canLoad('claude'),
   })
   const codexSkills = useQuery({
     ...skillQueries.codexSkills(worktreeId, worktreePath),
-    enabled,
+    enabled: canLoad('codex'),
   })
-  const opencodeSkills = useQuery({ ...skillQueries.opencodeSkills(), enabled })
-  const cursorSkills = useQuery({ ...skillQueries.cursorSkills(), enabled })
-  const piSkills = useQuery({ ...skillQueries.piSkills(), enabled })
+  const opencodeSkills = useQuery({
+    ...skillQueries.opencodeSkills(),
+    enabled: canLoad('opencode'),
+  })
+  const cursorSkills = useQuery({
+    ...skillQueries.cursorSkills(),
+    enabled: canLoad('cursor'),
+  })
+  const piSkills = useQuery({
+    ...skillQueries.piSkills(),
+    enabled: canLoad('pi'),
+  })
   const commandcodeSkills = useQuery({
     ...skillQueries.commandcodeSkills(),
-    enabled,
+    enabled: canLoad('commandcode'),
   })
-  const grokSkills = useQuery({ ...skillQueries.grokSkills(), enabled })
+  const grokSkills = useQuery({
+    ...skillQueries.grokSkills(),
+    enabled: canLoad('grok'),
+  })
   const pluginSkillGroups = useQuery({
     ...skillQueries.pluginSkills(),
-    enabled,
+    enabled: canLoad('claude'),
   })
 
   return useMemo(() => {

@@ -322,6 +322,12 @@ pub struct AppPreferences {
     pub default_codex_provider: Option<String>, // Default Codex provider profile name (None = built-in)
     #[serde(default)]
     pub custom_pi_providers: Vec<PiProviderProfile>, // PI custom providers (index; disk = models.json)
+    /// Backends shown in pickers and probed at startup.
+    /// None = Claude, Codex, Antigravity, plus the default backend, Magic prompt backends and favorites.
+    /// Some(list) = that list, plus only the default backend and Magic prompt backends.
+    /// The backend of an open session always stays usable.
+    #[serde(default)]
+    pub active_backends: Option<Vec<String>>,
     #[serde(default)]
     pub favorite_models: Vec<String>, // Favourited model keys ("backend:model") shown at top of picker
     #[serde(default)]
@@ -1047,6 +1053,17 @@ mod tests {
     }
 
     #[test]
+    fn active_backends_is_a_server_preference() {
+        let mut preferences = AppPreferences::default();
+        preferences.active_backends = Some(vec!["claude".to_string()]);
+
+        let value = server_preferences_value(&preferences).unwrap();
+
+        assert_eq!(value["active_backends"], json!(["claude"]));
+        assert!(value.get("theme").is_none());
+    }
+
+    #[test]
     fn browser_default_host_is_a_server_preference_and_leaves_jean_mcp_on() {
         let mut preferences = AppPreferences::default();
         assert!(preferences.browser_default_host.is_none());
@@ -1666,6 +1683,33 @@ mod tests {
         assert_eq!(reloaded.keybindings, forward.keybindings);
         assert_eq!(reloaded.keybindings["focus_chat_input"], "mod+k");
         assert_eq!(preferences_file_contents(&reloaded).unwrap(), saved);
+    }
+
+    #[test]
+    fn app_preferences_active_backends_missing_stays_unset() {
+        let mut prefs_json = serde_json::to_value(AppPreferences::default()).unwrap();
+        prefs_json
+            .as_object_mut()
+            .unwrap()
+            .remove("active_backends");
+
+        let prefs: AppPreferences = serde_json::from_value(prefs_json).unwrap();
+
+        assert!(prefs.active_backends.is_none());
+    }
+
+    #[test]
+    fn app_preferences_active_backends_round_trips_through_saved_file() {
+        let mut prefs = AppPreferences::default();
+        prefs.active_backends = Some(vec!["claude".to_string(), "codex".to_string()]);
+
+        let saved = preferences_file_contents(&prefs).unwrap();
+        let reloaded: AppPreferences = serde_json::from_str(&saved).unwrap();
+
+        assert_eq!(
+            reloaded.active_backends,
+            Some(vec!["claude".to_string(), "codex".to_string()])
+        );
     }
 
     #[test]
@@ -3654,6 +3698,7 @@ impl Default for AppPreferences {
             custom_codex_providers: Vec::new(),
             default_codex_provider: None,
             custom_pi_providers: Vec::new(),
+            active_backends: None,
             favorite_models: Vec::new(),
             favorite_package_scripts: Vec::new(),
             favorite_base_branches: Vec::new(),
@@ -5732,6 +5777,10 @@ pub fn initialize_runtime(context: &RuntimeContext) -> Result<(), String> {
 
 pub async fn start_runtime_services(context: RuntimeContext) -> Result<(), String> {
     let preferences = load_preferences(context.clone()).await?;
+    log::info!(
+        "Starting runtime services (active_backends: {:?})",
+        preferences.active_backends
+    );
     platform::init_wsl_config(
         preferences.wsl_enabled && !preferences.wsl_distro.trim().is_empty(),
         preferences.wsl_distro.clone(),

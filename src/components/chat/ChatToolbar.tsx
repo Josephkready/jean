@@ -117,6 +117,7 @@ export const ChatToolbar = memo(function ChatToolbar({
   loadedLinearContexts,
   loadedSentryContexts,
   attachedSavedContexts,
+  onToolbarMenuOpen,
   onOpenMagicModal,
   onLoadContext,
   onCommit,
@@ -489,6 +490,7 @@ export const ChatToolbar = memo(function ChatToolbar({
             {onOpenMagicModal && (
               <MobileToolbarMenu
                 isDisabled={false}
+                onMenuOpen={onToolbarMenuOpen}
                 hasOpenPr={hasOpenPr}
                 hasIssueContexts={loadedIssueContexts.length > 0}
                 hasSentryContexts={loadedSentryContexts.length > 0}
@@ -509,6 +511,7 @@ export const ChatToolbar = memo(function ChatToolbar({
             )}
 
             <MobileSettingsMenu
+              onMenuOpen={onToolbarMenuOpen}
               hideModelPicker={isDevinCloud}
               isDisabled={false}
               providerLocked={providerLocked}

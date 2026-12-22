@@ -65,6 +65,7 @@ interface UseMessageSendingParams {
   mcpServersDataRef: RefObject<McpServerInfo[] | undefined>
   enabledMcpServersRef: RefObject<string[]>
   selectedBackendRef: RefObject<CliBackend>
+  selectedBackend: CliBackend
   /** Agent chats: `@` mention candidates; undefined in project chats */
   mentionCandidatesRef?: RefObject<MentionCandidate[] | undefined>
   preferences:
@@ -140,6 +141,7 @@ export function useMessageSending({
   mcpServersDataRef,
   enabledMcpServersRef,
   selectedBackendRef,
+  selectedBackend,
   mentionCandidatesRef,
   preferences,
   sendMessage,
@@ -151,12 +153,12 @@ export function useMessageSending({
 }: UseMessageSendingParams) {
   // Installed backends for availability; auth map for login gate at send time.
   const { installedBackends, isLoading: backendsLoading } =
-    useInstalledBackends()
+    useInstalledBackends({ include: selectedBackend })
   const {
     authByBackend,
     refetchAuth,
     isLoading: authLoading,
-  } = useBackendAuthStatuses()
+  } = useBackendAuthStatuses({ include: selectedBackend })
 
   // Helper to resolve custom CLI profile name for the active provider.
   // Claude: custom_cli_profiles; Codex: custom_codex_providers (same wire field).
@@ -613,17 +615,25 @@ export function useMessageSending({
         const params = textMessage.slice(1 + slashName.length).trim()
         // The slash popover loads these lists only while it is open, so a
         // pasted or recalled command may run before they are cached.
-        const skillLists = await Promise.all(
-          [
-            skillQueries.claudeSkills(activeWorktreeId, activeWorktreePath),
-            skillQueries.codexSkills(activeWorktreeId, activeWorktreePath),
-            skillQueries.opencodeSkills(),
-            skillQueries.cursorSkills(),
-            skillQueries.piSkills(),
-            skillQueries.commandcodeSkills(),
-            skillQueries.grokSkills(),
-          ].map(query => queryClient.ensureQueryData(query))
-        )
+        const selectedSkillQuery =
+          sendBackend === 'claude'
+            ? skillQueries.claudeSkills(activeWorktreeId, activeWorktreePath)
+            : sendBackend === 'codex'
+              ? skillQueries.codexSkills(activeWorktreeId, activeWorktreePath)
+              : sendBackend === 'opencode'
+                ? skillQueries.opencodeSkills()
+                : sendBackend === 'cursor'
+                  ? skillQueries.cursorSkills()
+                  : sendBackend === 'pi'
+                    ? skillQueries.piSkills()
+                    : sendBackend === 'commandcode'
+                      ? skillQueries.commandcodeSkills()
+                      : sendBackend === 'grok'
+                        ? skillQueries.grokSkills()
+                        : null
+        const skillLists = selectedSkillQuery
+          ? [await queryClient.ensureQueryData(selectedSkillQuery)]
+          : []
         const isSkill = skillLists.some(list =>
           list.some(s => s.name === slashName)
         )
@@ -775,7 +785,7 @@ export function useMessageSending({
             )
             return
           } catch (err) {
-            console.log(
+            console.warn(
               `[Send] handleSubmit steer failed, falling back to queue: ${err}`
             )
           }
