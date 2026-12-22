@@ -187,6 +187,22 @@ pub struct JeanScripts {
     pub run: Option<RunScript>,
 }
 
+/// Per-project Plane settings. Each empty value falls back to the global preference.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PlaneProjectSettings {
+    /// Plane API key (sent as `X-API-Key`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_slug: Option<String>,
+    /// API base URL (None = Plane Cloud)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    /// Plane project UUID to filter work items (None = all projects)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+}
+
 /// One Sentry project assigned to a Jean project.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SentryProjectLink {
@@ -276,6 +292,9 @@ pub struct Project {
     /// Linear team ID to filter issues (None = show all teams)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linear_team_id: Option<String>,
+    /// Plane settings for this project. Empty values fall back to global settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plane: Option<PlaneProjectSettings>,
     /// Sentry auth token override for this project (None = use global token)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sentry_auth_token: Option<String>,
@@ -393,6 +412,12 @@ pub struct Worktree {
     /// Linear issue identifier (e.g. "ENG-123", if created from a Linear issue)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linear_issue_identifier: Option<String>,
+    /// Sentry issue short ID (e.g. "JEAN-42", if created from a Sentry issue)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sentry_issue_short_id: Option<String>,
+    /// Plane work item identifier (e.g. "PROJ-123", if created from a Plane work item)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plane_work_item_identifier: Option<String>,
     /// Dependabot security alert number (if created from a security alert)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub security_alert_number: Option<u32>,
@@ -502,6 +527,12 @@ impl ProjectsData {
     /// Find a worktree by ID
     pub fn find_worktree(&self, id: &str) -> Option<&Worktree> {
         self.worktrees.iter().find(|w| w.id == id)
+    }
+
+    /// Project a worktree ID belongs to.
+    pub fn project_for_worktree(&self, worktree_id: &str) -> Option<&Project> {
+        let worktree = self.find_worktree(worktree_id)?;
+        self.find_project(&worktree.project_id)
     }
 
     /// Find a worktree by ID (mutable)
@@ -877,6 +908,8 @@ impl Worktree {
             pr_url: None,
             issue_number: None,
             linear_issue_identifier: None,
+            sentry_issue_short_id: None,
+            plane_work_item_identifier: None,
             security_alert_number: None,
             security_alert_url: None,
             advisory_ghsa_id: None,
@@ -957,6 +990,29 @@ mod tests {
 
         assert_eq!(value["pr_context"]["number"], 396);
         assert_eq!(value["pr_context"]["headRefName"], "main");
+    }
+
+    #[test]
+    fn worktree_sentry_issue_short_id_round_trips_and_defaults() {
+        let saved = serde_json::json!({
+            "id": "wt-1",
+            "project_id": "project-1",
+            "name": "jean-42-crash",
+            "path": "/tmp/jean/jean-42-crash",
+            "branch": "jean-42-crash",
+            "created_at": 1,
+            "order": 0,
+        });
+
+        let old: Worktree = serde_json::from_value(saved.clone()).expect("load old worktree");
+        assert_eq!(old.sentry_issue_short_id, None);
+
+        let mut with_sentry = saved;
+        with_sentry["sentry_issue_short_id"] = serde_json::json!("JEAN-42");
+        let worktree: Worktree = serde_json::from_value(with_sentry).expect("load worktree");
+        let value = serde_json::to_value(&worktree).expect("serialize worktree");
+        assert_eq!(value["sentry_issue_short_id"], "JEAN-42");
+        assert_eq!(old.plane_work_item_identifier, None);
     }
 }
 

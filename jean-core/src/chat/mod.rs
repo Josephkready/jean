@@ -16,6 +16,7 @@ pub mod detached;
 pub(crate) mod devin;
 mod devin_permissions;
 mod devin_protocol;
+pub(crate) mod extra_args;
 pub(crate) mod grok;
 pub(crate) mod handoff;
 pub mod jean_mcp;
@@ -41,7 +42,6 @@ pub mod types;
 pub mod usage_summary;
 pub mod wakeup;
 
-pub(crate) use commands::default_model_for_backend;
 pub(crate) use commands::purge_session;
 pub use commands::*;
 pub use mcp_auth::*;

@@ -295,10 +295,10 @@ export function FileMentionPopover({
                 className="gap-0.5"
                 aria-label="Use Control Shift Left or Right to switch scope"
               >
-                <Kbd className="h-4 min-w-4 px-1 text-2xs">Ctrl</Kbd>
-                <Kbd className="h-4 min-w-4 px-1 text-2xs">Shift</Kbd>
-                <Kbd className="h-4 min-w-4 px-1 text-2xs">←</Kbd>
-                <Kbd className="h-4 min-w-4 px-1 text-2xs">→</Kbd>
+                <Kbd>Ctrl</Kbd>
+                <Kbd>Shift</Kbd>
+                <Kbd>←</Kbd>
+                <Kbd>→</Kbd>
               </KbdGroup>
             )}
           </div>
@@ -328,7 +328,7 @@ export function FileMentionPopover({
                       className={cn(
                         'flex max-w-[11rem] shrink-0 items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors',
                         isActiveScope
-                          ? 'border-primary/55 bg-primary/15 text-primary shadow-sm'
+                          ? 'border-primary/55 bg-primary/15 text-foreground shadow-sm'
                           : 'border-transparent bg-muted/40 text-muted-foreground hover:bg-muted/70 hover:text-foreground'
                       )}
                     >

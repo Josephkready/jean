@@ -15,6 +15,7 @@ import type { CliBackend } from '@/types/preferences'
 import { GeneralPane } from './GeneralPane'
 import { AntigravityPane } from './AntigravityPane'
 import { MusePane } from './MusePane'
+import { CliExtraArgsSection } from './CliExtraArgsSection'
 import {
   ClaudeProvidersSection,
   CodexProvidersSection,
@@ -60,10 +61,19 @@ export function isBackendPane(pane: PreferencePane): pane is BackendPane {
 function isCliBackendPane(
   pane: BackendPane
 ): pane is (typeof CLI_BACKEND_PANES)[number] {
-  return (CLI_BACKEND_PANES as readonly BackendPane[]).includes(pane)
+  return (CLI_BACKEND_PANES as readonly string[]).includes(pane)
 }
 
 function BackendContent({ backend }: { backend: BackendPane }) {
+  return (
+    <>
+      <BackendSettings backend={backend} />
+      {isCliBackendPane(backend) && <CliExtraArgsSection backend={backend} />}
+    </>
+  )
+}
+
+function BackendSettings({ backend }: { backend: BackendPane }) {
   switch (backend) {
     case 'antigravity':
       return <AntigravityPane />
@@ -178,7 +188,7 @@ export function BackendsPane({
   ]
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-10">
       <div
         role="tablist"
         aria-label="Backends"
@@ -210,7 +220,7 @@ export function BackendsPane({
           </BackendTab>
         ))}
       </div>
-      <div id={`pref-pane-${backend}`} role="tabpanel" className="space-y-8">
+      <div id={`pref-pane-${backend}`} role="tabpanel" className="space-y-10">
         {isCliBackendPane(backend) && (
           <BackendVisibilityField backend={backend} />
         )}

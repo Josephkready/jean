@@ -1206,6 +1206,7 @@ async fn create_auto_fix_worktree(
         None,
         None,
         None,
+        None,
         Some(false),
         Some("auto_fix".to_string()),
     )
@@ -1408,6 +1409,7 @@ fn project_from_pending_auto_yolo(entry: &PendingAutoYolo) -> Project {
         worktrees_dir: None,
         linear_api_key: None,
         linear_team_id: None,
+        plane: None,
         sentry_auth_token: None,
         sentry_organization_slug: None,
         sentry_project_slug: None,
@@ -1724,6 +1726,7 @@ mod tests {
             worktrees_dir: None,
             linear_api_key: None,
             linear_team_id: None,
+            plane: None,
             sentry_auth_token: None,
             sentry_organization_slug: None,
             sentry_project_slug: None,
@@ -1758,6 +1761,8 @@ mod tests {
             pr_url: None,
             issue_number,
             linear_issue_identifier: None,
+            sentry_issue_short_id: None,
+            plane_work_item_identifier: None,
             security_alert_number: None,
             security_alert_url: None,
             advisory_ghsa_id: None,
@@ -2023,7 +2028,7 @@ mod tests {
         );
         assert_eq!(
             default_model_for_backend("codex"),
-            "gpt-6.1-sol".to_string()
+            "gpt-6.2-sol".to_string()
         );
         assert_eq!(
             default_model_for_backend("opencode"),

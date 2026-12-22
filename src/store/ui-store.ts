@@ -123,28 +123,23 @@ export interface MinimizedCliUpdate {
   progress: number | null
 }
 
-/** Top-level Jean feature selected in the sidebar tabs */
-export type RailSection = 'workspace' | 'agents'
+/** `github` shows the item in `useGitHubItemPanelStore` */
+export type RightPanelTab = 'files' | 'terminal' | 'browser' | 'github'
 
 interface UIState {
   leftSidebarVisible: boolean
-  railSection: RailSection
-  /** Last sidebar visibility of each rail section, restored on switch */
-  railSidebarVisible: Partial<Record<RailSection, boolean>>
-  /** Agent open on the Agents page */
-  selectedAgentId: string
-  /** When the user last left the Agents page (ms, 0 = never this session) */
-  agentsLeftAt: number
-  /** Agents sidebar server filter: 'all' or a server ID */
-  agentsServerFilter: string
-  /** Agent pages show every tab and tool activity (off: Chat and Schedules) */
-  agentsAdvanced: boolean
-  /** Per agent: timestamp (unix s) of the newest update reply the user saw */
-  agentUpdatesSeenAt: Record<string, number>
   leftSidebarSize: number // Width in pixels, persisted across sessions
-  /** Agents sidebar width in pixels; can shrink to an icon column */
-  /** File browser (worktree explorer) visibility */
+  /** Right panel visibility (tabs: files, terminal, browser, github) */
   fileBrowserVisible: boolean
+  /** Tab shown in the right panel */
+  rightPanelTab: RightPanelTab
+  /** Tabs open in the right panel, in display order */
+  rightPanelOpenTabs: RightPanelTab[]
+  /** The panel was last opened on a requested tab (shortcut, Add tab menu),
+   * not by a plain toggle. RightPanel then keeps that tab on mount. */
+  rightPanelOpenedOnTab: boolean
+  /** Worktree whose package scripts modal is open (scripts shortcut) */
+  scriptsModalWorktreeId: string | null
   /** File browser width in pixels, persisted across sessions */
   fileBrowserSize: number
   /** Absolute path of file open in the global FileContentModal (null = closed) */
@@ -255,6 +250,8 @@ interface UIState {
   pendingUpdateVersion: string | null
   /** When non-null, shows the update available modal */
   updateModalVersion: string | null
+  /** Release notes (markdown) from the update manifest, shown in the update modal */
+  updateModalNotes: string | null
   /**
    * App update package installed but not applied yet — title bar shows Restart.
    * Prevents re-download loops while the old binary is still running (#507).
@@ -271,13 +268,6 @@ interface UIState {
   availableCliUpdates: PendingCliUpdate[]
   toggleLeftSidebar: () => void
   setLeftSidebarVisible: (visible: boolean) => void
-  /** restoreSidebar: show the sidebar as the section last left it (desktop rail) */
-  setRailSection: (section: RailSection, restoreSidebar?: boolean) => void
-  setSelectedAgentId: (agentId: string) => void
-  setAgentsServerFilter: (serverId: string) => void
-  setAgentsAdvanced: (advanced: boolean) => void
-  markAgentUpdatesSeen: (agentId: string, timestamp: number) => void
-  setAgentUpdatesSeenAt: (seenAt: Record<string, number>) => void
   setLeftSidebarSize: (size: number) => void
   leftSidebarSwipe: {
     isDragging: boolean
@@ -287,6 +277,12 @@ interface UIState {
   setLeftSidebarSwipe: (swipe: UIState['leftSidebarSwipe']) => void
   toggleFileBrowser: () => void
   setFileBrowserVisible: (visible: boolean) => void
+  /** Open or close the package scripts modal for a worktree */
+  setScriptsModalWorktreeId: (worktreeId: string | null) => void
+  /** Show the right panel on this tab */
+  openRightPanelTab: (tab: RightPanelTab) => void
+  /** Remove a tab; hides the panel when it was the last one */
+  closeRightPanelTab: (tab: RightPanelTab) => void
   setFileBrowserSize: (size: number) => void
   setViewingFilePath: (path: string | null) => void
   toggleRightSidebar: () => void
@@ -400,7 +396,7 @@ interface UIState {
   setMcpServersModalOpen: (open: boolean) => void
   setUIStateInitialized: (initialized: boolean) => void
   setPendingUpdateVersion: (version: string | null) => void
-  setUpdateModalVersion: (version: string | null) => void
+  setUpdateModalVersion: (version: string | null, notes?: string | null) => void
   setUpdateReadyVersion: (version: string | null) => void
   setIsUpdateInstalling: (installing: boolean) => void
   setPendingServerUpdate: (update: PendingServerUpdate | null) => void
@@ -450,13 +446,6 @@ export const useUIStore = create<UIState>()(
   devtools(
     (set, get) => ({
       leftSidebarVisible: false,
-      railSection: 'workspace',
-      railSidebarVisible: {},
-      selectedAgentId: 'jean',
-      agentsLeftAt: 0,
-      agentsServerFilter: 'all',
-      agentsAdvanced: false,
-      agentUpdatesSeenAt: {},
       leftSidebarSize: 250, // Default width in pixels
       leftSidebarSwipe: {
         isDragging: false,
@@ -464,7 +453,11 @@ export const useUIStore = create<UIState>()(
         dragTransition: '',
       },
       fileBrowserVisible: false,
-      fileBrowserSize: 280,
+      rightPanelTab: 'files',
+      rightPanelOpenTabs: ['files'],
+      rightPanelOpenedOnTab: false,
+      scriptsModalWorktreeId: null,
+      fileBrowserSize: 400,
       viewingFilePath: null,
       rightSidebarVisible: false,
       commandPaletteOpen: false,
@@ -531,6 +524,7 @@ export const useUIStore = create<UIState>()(
       uiStateInitialized: false,
       pendingUpdateVersion: null,
       updateModalVersion: null,
+      updateModalNotes: null,
       updateReadyVersion: null,
       isUpdateInstalling: false,
       pendingServerUpdate: null,
@@ -588,85 +582,6 @@ export const useUIStore = create<UIState>()(
           'setLeftSidebarVisible'
         ),
 
-      setRailSection: (section, restoreSidebar = false) =>
-        set(
-          state =>
-            state.railSection === section
-              ? state
-              : {
-                  railSection: section,
-                  railSidebarVisible: {
-                    ...state.railSidebarVisible,
-                    [state.railSection]: state.leftSidebarVisible,
-                  },
-                  // A section never opened before shows its panel
-                  ...(restoreSidebar && {
-                    leftSidebarVisible:
-                      state.railSidebarVisible[section] ?? true,
-                  }),
-                  ...(state.railSection === 'agents' && {
-                    agentsLeftAt: Date.now(),
-                  }),
-                },
-          undefined,
-          'setRailSection'
-        ),
-
-      setSelectedAgentId: agentId =>
-        set(
-          state =>
-            state.selectedAgentId === agentId
-              ? state
-              : { selectedAgentId: agentId },
-          undefined,
-          'setSelectedAgentId'
-        ),
-
-      setAgentsAdvanced: advanced =>
-        set(
-          state =>
-            state.agentsAdvanced === advanced
-              ? state
-              : { agentsAdvanced: advanced },
-          undefined,
-          'setAgentsAdvanced'
-        ),
-
-      markAgentUpdatesSeen: (agentId, timestamp) =>
-        set(
-          state =>
-            (state.agentUpdatesSeenAt[agentId] ?? 0) >= timestamp
-              ? state
-              : {
-                  agentUpdatesSeenAt: {
-                    ...state.agentUpdatesSeenAt,
-                    [agentId]: timestamp,
-                  },
-                },
-          undefined,
-          'markAgentUpdatesSeen'
-        ),
-
-      setAgentUpdatesSeenAt: seenAt =>
-        set(
-          state =>
-            state.agentUpdatesSeenAt === seenAt
-              ? state
-              : { agentUpdatesSeenAt: seenAt },
-          undefined,
-          'setAgentUpdatesSeenAt'
-        ),
-
-      setAgentsServerFilter: serverId =>
-        set(
-          state =>
-            state.agentsServerFilter === serverId
-              ? state
-              : { agentsServerFilter: serverId },
-          undefined,
-          'setAgentsServerFilter'
-        ),
-
       toggleRightSidebar: () =>
         set(
           state => ({ rightSidebarVisible: !state.rightSidebarVisible }),
@@ -696,7 +611,10 @@ export const useUIStore = create<UIState>()(
 
       toggleFileBrowser: () =>
         set(
-          state => ({ fileBrowserVisible: !state.fileBrowserVisible }),
+          state => ({
+            fileBrowserVisible: !state.fileBrowserVisible,
+            rightPanelOpenedOnTab: false,
+          }),
           undefined,
           'toggleFileBrowser'
         ),
@@ -706,9 +624,65 @@ export const useUIStore = create<UIState>()(
           state =>
             state.fileBrowserVisible === visible
               ? state
-              : { fileBrowserVisible: visible },
+              : { fileBrowserVisible: visible, rightPanelOpenedOnTab: false },
           undefined,
           'setFileBrowserVisible'
+        ),
+
+      setScriptsModalWorktreeId: worktreeId =>
+        set(
+          state =>
+            state.scriptsModalWorktreeId === worktreeId
+              ? state
+              : { scriptsModalWorktreeId: worktreeId },
+          undefined,
+          'setScriptsModalWorktreeId'
+        ),
+
+      openRightPanelTab: tab =>
+        set(
+          state => {
+            const isOpen = state.rightPanelOpenTabs.includes(tab)
+            if (
+              isOpen &&
+              state.fileBrowserVisible &&
+              state.rightPanelTab === tab
+            ) {
+              return state
+            }
+            return {
+              fileBrowserVisible: true,
+              rightPanelOpenedOnTab:
+                state.rightPanelOpenedOnTab || !state.fileBrowserVisible,
+              rightPanelTab: tab,
+              rightPanelOpenTabs: isOpen
+                ? state.rightPanelOpenTabs
+                : [...state.rightPanelOpenTabs, tab],
+            }
+          },
+          undefined,
+          'openRightPanelTab'
+        ),
+
+      closeRightPanelTab: tab =>
+        set(
+          state => {
+            const index = state.rightPanelOpenTabs.indexOf(tab)
+            if (index === -1) return state
+            const rightPanelOpenTabs = state.rightPanelOpenTabs.filter(
+              t => t !== tab
+            )
+            if (rightPanelOpenTabs.length === 0) {
+              return { rightPanelOpenTabs, fileBrowserVisible: false }
+            }
+            if (state.rightPanelTab !== tab) return { rightPanelOpenTabs }
+            // Select the neighbor that took the closed tab's place
+            const next =
+              rightPanelOpenTabs[Math.min(index, rightPanelOpenTabs.length - 1)]
+            return { rightPanelOpenTabs, rightPanelTab: next ?? 'files' }
+          },
+          undefined,
+          'closeRightPanelTab'
         ),
 
       setFileBrowserSize: size =>
@@ -1714,12 +1688,13 @@ export const useUIStore = create<UIState>()(
           'setPendingUpdateVersion'
         ),
 
-      setUpdateModalVersion: (version: string | null) =>
+      setUpdateModalVersion: (version: string | null, notes = null) =>
         set(
           state =>
-            state.updateModalVersion === version
+            state.updateModalVersion === version &&
+            state.updateModalNotes === notes
               ? state
-              : { updateModalVersion: version },
+              : { updateModalVersion: version, updateModalNotes: notes },
           undefined,
           'setUpdateModalVersion'
         ),

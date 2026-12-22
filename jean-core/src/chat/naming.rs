@@ -390,6 +390,7 @@ fn generate_names(app: &AppHandle, request: &NamingRequest) -> Result<NamingOutp
             &request.model,
             Some(schema),
             Some(std::path::Path::new(&request.worktree_path)),
+            request.reasoning_effort.as_deref(),
         )?;
         let json = extract_json_object(&text)
             .ok_or_else(|| "No JSON object found in Antigravity naming response".to_string())?;
@@ -489,6 +490,7 @@ fn generate_names(app: &AppHandle, request: &NamingRequest) -> Result<NamingOutp
     } else {
         cmd.arg("--max-turns").arg("1");
     }
+    crate::chat::extra_args::apply_extra_args(app, &crate::chat::types::Backend::Claude, &mut cmd)?;
 
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())

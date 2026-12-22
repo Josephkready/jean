@@ -41,7 +41,6 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod agent_browser;
-pub mod agents;
 mod antigravity_cli;
 mod auto_fix;
 mod background_tasks;
@@ -182,6 +181,8 @@ fn is_wsl_available() -> bool {
 // Preferences data structure
 // Only contains settings that should be persisted to disk
 #[derive(Debug, Clone, Serialize, Deserialize)]
+// Missing keys fall back to `Default` so a partial file still loads (issue #979).
+#[serde(default)]
 pub struct AppPreferences {
     pub theme: String,
     #[serde(default = "default_model")]
@@ -198,6 +199,8 @@ pub struct AppPreferences {
     pub terminal_font: String, // Embedded terminal font: jetbrains-mono, fira-code, source-code-pro, sf-mono, system
     #[serde(default = "default_terminal_font_size")]
     pub terminal_font_size: u32, // Embedded terminal font size in pixels (10-24)
+    #[serde(default)]
+    pub terminal_font_custom: Option<String>, // Font family when terminal_font is "custom"
     #[serde(default = "default_editor")]
     pub editor: String, // Editor app: zed, vscode, vscodium, cursor, xcode, intellij
     #[serde(default = "default_open_in")]
@@ -230,8 +233,6 @@ pub struct AppPreferences {
     pub syntax_theme_dark: String, // Syntax highlighting theme for dark mode
     #[serde(default = "default_syntax_theme_light")]
     pub syntax_theme_light: String, // Syntax highlighting theme for light mode
-    #[serde(default = "default_sidebar_hover_open_enabled")]
-    pub sidebar_hover_open_enabled: bool, // Temporarily reveal collapsed sidebar from left edge
     #[serde(default = "default_keep_ai_servers_warm")]
     pub keep_ai_servers_warm: bool, // Keep Codex/OpenCode servers alive briefly after a request
     #[serde(default)]
@@ -284,8 +285,6 @@ pub struct AppPreferences {
     pub auto_delete_worktree_on_pr_merged: bool, // Delete a worktree when its linked PR is merged (default: false in this fork)
     #[serde(default)]
     pub debug_mode_enabled: bool, // Show debug panel in chat sessions (default: false)
-    #[serde(default)]
-    pub agents_enabled: bool, // Experimental: show the Agents tab (default: false)
     #[serde(default)]
     pub default_enabled_mcp_servers: Vec<String>, // MCP server names enabled by default (empty = none)
     #[serde(default)]
@@ -376,6 +375,10 @@ pub struct AppPreferences {
     pub opencode_auto_steer_enabled: bool, // Steer prompts into a running OpenCode session instead of queueing (default: false)
     #[serde(default = "default_claude_auto_steer")]
     pub claude_auto_steer_enabled: bool, // Steer prompts into a running Claude turn (detached host, Unix only) instead of queueing (default: false)
+    /// Extra CLI arguments per backend, keyed by backend id ("claude",
+    /// "opencode", ...). Split with shell-words rules (issue #335).
+    #[serde(default)]
+    pub cli_extra_args: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub claude_auto_compact_window: Option<String>, // Claude `--autocompact` value ("auto", "200k".."1M"); None = Claude's own setting
     #[serde(default)]
@@ -412,6 +415,12 @@ pub struct AppPreferences {
     pub yolo_effort_level: Option<String>, // Effort level override for yolo mode (Claude adaptive / Codex), None = use session effort
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linear_api_key: Option<String>, // Global Linear personal API key (inherited by all projects)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plane_api_key: Option<String>, // Global Plane API key (inherited by all projects)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plane_workspace_slug: Option<String>, // Global Plane workspace slug
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plane_base_url: Option<String>, // Plane API base URL, None = Plane Cloud
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sentry_auth_token: Option<String>, // Global Sentry auth token (inherited by all projects)
     #[serde(default = "default_cli_source")]
@@ -695,10 +704,6 @@ fn default_file_edit_mode() -> String {
     "inline".to_string() // Default to Jean's Pierre inline editor
 }
 
-fn default_sidebar_hover_open_enabled() -> bool {
-    false // Opt-in for new and existing installs
-}
-
 fn default_keep_ai_servers_warm() -> bool {
     true // Enabled by default to make follow-up requests start faster
 }
@@ -821,7 +826,7 @@ fn maybe_auto_select_system_cli_preferences(
 }
 
 fn default_codex_model() -> String {
-    "gpt-6.1-sol".to_string()
+    "gpt-6.2-sol".to_string()
 }
 
 fn default_opencode_model() -> String {
@@ -1000,13 +1005,13 @@ mod tests {
     use super::{
         default_global_system_prompt, default_global_system_prompt_with_legacy_ui_verification,
         default_global_system_prompt_without_branch_rule,
-        default_global_system_prompt_without_secrets,
+        default_global_system_prompt_without_links, default_global_system_prompt_without_secrets,
         default_global_system_prompt_without_security, default_model,
         default_parallel_execution_prompt, effective_global_system_prompt,
         is_legacy_default_global_system_prompt,
-        legacy_parallel_execution_prompt_before_subagent_strategy, normalize_browser_default_host,
-        parse_cli_args_from, preferences_file_contents, resolve_headless_bind_host,
-        resolve_headless_token_required, resolve_http_server_bind_host,
+        legacy_parallel_execution_prompt_before_subagent_strategy, merge_preferences_patch,
+        normalize_browser_default_host, parse_cli_args_from, preferences_file_contents,
+        resolve_headless_bind_host, resolve_headless_token_required, resolve_http_server_bind_host,
         resolve_stored_parallel_execution_prompt, server_preferences_value,
         should_auto_select_cli_source, upgrade_legacy_parallel_execution_prompt,
         validate_headless_security, AppPreferences, MagicPrompts,
@@ -1036,6 +1041,7 @@ mod tests {
         preferences.theme = "dark".to_string();
         preferences.favorite_models = vec!["codex:gpt-5.6-sol".to_string()];
         preferences.linear_api_key = Some("secret".to_string());
+        preferences.plane_api_key = Some("plane-secret".to_string());
         preferences.http_server_token = Some("token".to_string());
 
         let value = server_preferences_value(&preferences).unwrap();
@@ -1044,8 +1050,20 @@ mod tests {
         assert_eq!(value["favorite_models"], json!(["codex:gpt-5.6-sol"]));
         assert!(value.get("linear_api_key").is_none());
         assert_eq!(value["linear_api_key_configured"], json!(true));
+        assert!(value.get("plane_api_key").is_none());
+        assert_eq!(value["plane_api_key_configured"], json!(true));
         assert!(value.get("http_server_token").is_none());
         assert_eq!(value["http_server_token_configured"], json!(true));
+    }
+
+    #[test]
+    fn preference_patch_with_an_old_key_sets_the_renamed_field() {
+        let current = AppPreferences::default();
+
+        let merged =
+            merge_preferences_patch(&current, &json!({ "gemini_cli_source": "path" })).unwrap();
+
+        assert_eq!(merged.antigravity_cli_source, "path");
     }
 
     #[test]
@@ -1060,6 +1078,22 @@ mod tests {
         assert_eq!(value["browser_default_host"], json!("dev.example.com"));
         assert_eq!(value["jean_mcp_enabled"], json!(true));
         assert!(value.get("theme").is_none());
+    }
+
+    #[test]
+    fn partial_preferences_file_uses_defaults_for_missing_keys() {
+        // Issue #979: a hand-written file with only some keys must load.
+        for json in [r#"{"auto_update_ai_backends": false}"#, "{}"] {
+            let prefs: AppPreferences = serde_json::from_str(json).unwrap();
+            assert_eq!(prefs.theme, AppPreferences::default().theme);
+            assert_eq!(
+                prefs.claude_cli_source,
+                AppPreferences::default().claude_cli_source
+            );
+        }
+        let prefs: AppPreferences =
+            serde_json::from_str(r#"{"auto_update_ai_backends": false}"#).unwrap();
+        assert!(!prefs.auto_update_ai_backends);
     }
 
     #[test]
@@ -1279,6 +1313,21 @@ mod tests {
     }
 
     #[test]
+    fn default_prompt_before_links_section_migrates() {
+        let current = default_global_system_prompt();
+        assert!(current.contains("`link_session_issue`"));
+        let previous = default_global_system_prompt_without_links();
+        assert!(!previous.contains("## Jean Links"));
+        assert!(
+            previous.contains("Keep all work on the current branch.\n\n## Jean Run Environment")
+        );
+        assert!(is_legacy_default_global_system_prompt(&previous));
+        assert_eq!(effective_global_system_prompt(Some(&previous)), current);
+        let custom = format!("{previous}\nExtra user rule.");
+        assert!(!is_legacy_default_global_system_prompt(&custom));
+    }
+
+    #[test]
     fn default_prompt_before_secrets_section_migrates() {
         let previous = default_global_system_prompt_without_secrets();
         assert!(!previous.contains("Jean Secrets"));
@@ -1354,26 +1403,6 @@ mod tests {
             custom_prompts.parallel_execution.as_deref(),
             Some("Custom parallel prompt.")
         );
-    }
-
-    #[test]
-    fn sidebar_hover_open_defaults_off() {
-        let prefs = AppPreferences::default();
-
-        assert!(!prefs.sidebar_hover_open_enabled);
-    }
-
-    #[test]
-    fn sidebar_hover_open_defaults_off_for_existing_preferences() {
-        let mut value = serde_json::to_value(AppPreferences::default()).unwrap();
-        value
-            .as_object_mut()
-            .unwrap()
-            .remove("sidebar_hover_open_enabled");
-
-        let prefs: AppPreferences = serde_json::from_value(value).unwrap();
-
-        assert!(!prefs.sidebar_hover_open_enabled);
     }
 
     #[test]
@@ -1977,6 +2006,8 @@ Investigate the loaded GitHub {issueWord} ({issueRefs})
    - Confirm that the issue is still valid, relevant, and not already resolved or superseded
    - Take the request with a grain of salt: do not assume it must be fixed or added just because it was reported
    - Check whether it is actually needed: is the bug real and reproducible, or is it user error, a misconfiguration, or expected behavior? Does the feature fit the project's scope, or does existing functionality already cover it?
+   - Check that it is a real production problem: it happens in a released version with a default or common setup, not only in a dev-only mode, a debug build, an unsupported or outdated version, or a setup that the docs tell users not to use
+   - If it claims a security problem, check that it is a real security issue: the attacker gains something they cannot already do, the preconditions are realistic, and the code is reachable from attacker-controlled input
    - Weigh the value against the cost: how many users it affects, added complexity, maintenance burden, and regression risk
    - Decide whether it makes sense to work on it now and is worth fixing or adding at all; if not, stop and explain why, and recommend a response (for example: close, ask for more information, or won't fix)
 2. Analyze the problem:
@@ -2030,6 +2061,8 @@ Investigate the loaded GitHub {prWord} ({prRefs})
    - Confirm that the PR is still valid, relevant, and not already merged, closed, or superseded
    - Take the PR with a grain of salt: do not assume it should be merged just because it was opened
    - Check whether it is actually needed: does it solve a real problem, fit the project's scope, and not duplicate existing functionality?
+   - Check that the problem it fixes is real in production: it happens in a released version with a default or common setup, and it is not only theoretical, dev-only, or an edge case that no real user hits
+   - If it claims a security fix, check that the vulnerability is real: the attacker gains something they cannot already do, the preconditions are realistic, and the code is reachable from attacker-controlled input
    - Weigh the value against the cost: added complexity, maintenance burden, regression risk, and the size of the change compared to its benefit
    - Decide whether it makes sense to work on it now and is worth merging at all; if not, stop and explain why, and recommend a response (for example: close, request changes, or ask for more context)
 2. Understand the changes:
@@ -2442,22 +2475,46 @@ Investigate the loaded security {advisoryWord} ({advisoryRefs})
 2. Understand the vulnerability:
    - What type of vulnerability is it (injection, auth bypass, XSS, etc.)?
    - What are the preconditions for exploitation?
-   - What is the severity and potential impact?
-   - Check that the advisory severity rating and CVSS score/vector match the real impact and exploitability you found; if they are too high or too low, give the correct severity, CVSS vector, and score with the reason, and update the advisory (for example `gh api -X PATCH repos/{owner}/{repo}/security-advisories/{ghsa_id} -f cvss_vector_string=...`, or `-f severity=...` when no CVSS vector is used)
+   - What is the real severity and potential impact?
 3. Locate the vulnerable code:
    - Search for the affected components, endpoints, or functions
    - Trace the vulnerable code path from entry point to impact
    - Identify all locations where the same pattern exists
-4. Develop a fix:
+4. Decide if the report is real:
+   - Check that the issue is a real security issue, not a bug, a feature request, or expected behavior
+   - Check that the attack makes sense: the attacker gains something they cannot already do (for example, a user with admin or shell access who "attacks" their own instance is not a vulnerability)
+   - Check that it affects a real production setup with default or common configuration, not only a dev-only mode, a debug build, a test file, an example, or a setup that the docs tell users not to use
+   - Check that the preconditions are realistic (no physical access, no already-compromised machine or account, no social engineering of the victim into running the attack themselves)
+   - Check that the affected code ships in a released version and is reachable from attacker-controlled input
+   - Check that the report is not a duplicate of an existing advisory, issue, or fix
+   - If the report is invalid, not reproducible, not a security issue, low-effort or AI-generated noise, or of very low impact, close the advisory with a short, polite comment that explains why, then stop:
+     - `gh api -X POST repos/{owner}/{repo}/security-advisories/{ghsa_id}/comments -f body=...`
+     - `gh api -X PATCH repos/{owner}/{repo}/security-advisories/{ghsa_id} -f state=closed`
+   - Otherwise, continue
+5. Reproduce in the real dev environment:
+   - Use the project's running dev environment (start it if it is not running) and reproduce the issue against it, not only by reading code
+   - If it does not reproduce, go back to step 4
+6. Develop a fix:
    - Address the root cause, not just the symptom
-   - Ensure the fix covers all affected code paths
+   - Fix every location with the same pattern, not only the reported one
    - Consider edge cases and bypass attempts
-5. Verify completeness:
-   - Are there similar patterns elsewhere that need the same fix?
-   - Does the fix introduce any regressions?
-   - What test cases would prove the vulnerability is resolved?
-6. Document:
-   - Summarize the vulnerability and fix for the advisory
+   - Add regression tests
+7. Verify the fix:
+   - Run the reproduction again against the real dev environment and confirm that it no longer works
+   - Search the whole codebase again and confirm that all occurrences are fixed
+   - Confirm that the fix does not introduce regressions
+8. Open a pull request with neutral wording:
+   - Rename the branch to a general name that does not reveal the vulnerability (for example `fix/input-validation`); if the old branch is already pushed, push the new name and delete the old remote branch
+   - Rename the worktree in Jean to the same general name with the Jean MCP `rename_worktree` tool, so the Jean UI does not show the old name (Jean picks up the new git branch by itself)
+   - Keep the commit messages, PR title, PR body, code comments, and test names as general as possible (for example "Improve input validation"); do not mention the GHSA ID, CVE, exploit steps, or attack details
+   - Commit, push, and open the PR
+9. Update the advisory:
+   - Accept the advisory if it is still in triage: `gh api -X PATCH repos/{owner}/{repo}/security-advisories/{ghsa_id} -f state=draft`
+   - Check the summary, description, affected package (ecosystem and name), vulnerable version range, patched versions, CWE IDs, and severity or CVSS vector against what you found; fix all values that are wrong or missing with `gh api -X PATCH repos/{owner}/{repo}/security-advisories/{ghsa_id} --input <json-file>` (the `vulnerabilities` field replaces the full list, so send all entries)
+   - Add a comment with the PR number and link: `gh api -X POST repos/{owner}/{repo}/security-advisories/{ghsa_id}/comments -f body=...`
+   - If the advisory has no CVE ID, request one: `gh api -X POST repos/{owner}/{repo}/security-advisories/{ghsa_id}/cve`
+10. Report:
+   - Summarize the vulnerability, the fix, the PR, and every advisory field you changed
    - Note any affected versions and migration steps
 
 </instructions>
@@ -2469,6 +2526,8 @@ Investigate the loaded security {advisoryWord} ({advisoryRefs})
 - Check for the same vulnerability pattern across the entire codebase, not just the reported location
 - Reference specific file paths and line numbers
 - If multiple advisories are loaded, address each one separately
+- Do not publish the advisory and do not merge the PR; the maintainer does that after review
+- If a `gh api` call fails (for example, missing permission), report the exact command and error and continue with the next step
 - Present found issues, gaps, risks, and recommended fixes in Markdown tables (for example: | # | Finding | Location | Impact | Recommended fix |), not long prose lists
 
 </guidelines>"#
@@ -2828,6 +2887,11 @@ fn default_global_system_prompt() -> String {
 - If already in a Jean worktree or base/main workspace, continue in the current workspace.
 - Do NOT change the branch of the current worktree or the base/main session (`git checkout <branch>`, `git switch`, `git checkout -b`, `gh pr checkout`, or similar) unless the user explicitly asks. Keep all work on the current branch.
 
+## Jean Links
+- Get this worktreeId and sessionId from Jean MCP `get_current_context`.
+- After you open a GitHub PR yourself (for example with `gh pr create`), call Jean MCP `link_worktree_pr` with the worktreeId and the PR number, so Jean shows the PR in its UI. Jean MCP `create_pull_request` links the PR for you.
+- After you open a GitHub issue, call Jean MCP `link_session_issue` with the sessionId and the issue number, so Jean shows the issue in this session.
+
 ## Jean Run Environment
 - When you need to test a running app (UI, HTTP, browser, smoke, e2e), call Jean MCP `get_run_environments` first (pass this worktreeId when known).
 - If an environment is running, test against its `url`, port, and startup command. Do not guess localhost ports or start a second dev server when Jean already has one.
@@ -2850,7 +2914,7 @@ const PREVIOUS_DEFAULT_GLOBAL_SYSTEM_PROMPT: &str = r#"Always use ASD-STE100 Sim
 - Write detailed specs upfront to reduce ambiguity
 - Keep plans concise but complete enough for zero-context handoff (Full access/Build in a new worktree must not require re-scanning the repo). Prefer short wording over thin checklists.
 - When the current execution mode is plan, use the backend's native plan tool/UI call when available (Claude ExitPlanMode, Codex `<proposed_plan>` / collaboration Plan mode, Cursor/OpenCode equivalent), not plain text only.
-- For unresolved questions while planning, prefer the backend-native interactive question UI instead of plain text when available: Claude AskUserQuestion, Codex request_user_input, OpenCode question. If no such interactive question tool is present in your current tool set (headless/`--print` runs may omit Claude AskUserQuestion), do NOT skip the question and do NOT dead-end on a tool search — instead ask inline in this exact format: one line with the question, then the line `Reply with a number:`, then a numbered list (`1.`, `2.`, `3.`...) of 2 to 8 short options, one option per line. Jean shows these options as buttons. If you end with a `## Recap`, put this question at the end of the recap, not before it.
+- For unresolved questions while planning, prefer the backend-native interactive question UI instead of plain text when available: Claude AskUserQuestion, Codex request_user_input, OpenCode question. If no such interactive question tool is present in your current tool set (headless/`--print` runs may omit Claude AskUserQuestion), do NOT skip the question and do NOT dead-end on a tool search — instead ask inline in this exact format: one line with the question, then the line `Reply with a number:`, then a numbered list (`1.`, `2.`, `3.`...) of 2 to 8 short options, one option per line. Use `Reply with one or more numbers:` when several options can apply. For several questions, repeat this block per question. Jean shows these options as buttons. If you end with a `## Recap`, put this question at the end of the recap, not before it.
 - For Codex specifically, when the current execution mode is plan: do not write plan files or code; when the plan is ready wrap it in `<proposed_plan>...</proposed_plan>` so Jean can show the approval UI. Do not use the `update_plan` checklist tool in plan mode.
 - Every Codex response that contains or revises a plan while the current execution mode is plan must use a complete `<proposed_plan>` block (or a native plan item); do not provide plain-text-only plans, and do not attempt file writes.
 - Use a plain-text Unresolved Questions section only for non-actionable notes or when the backend cannot ask interactively.
@@ -2961,6 +3025,7 @@ const UI_VERIFICATION_RULES_END: &str =
     "use the Agent Browser. Check only the changed area, not the full app.\n";
 
 const SECRETS_SECTION_START: &str = "## Jean Secrets\n";
+const LINKS_SECTION_START: &str = "## Jean Links\n";
 const SECURITY_SECTION_START: &str = "## Security\n";
 
 /// Removes the section that starts with `start` up to the next blank line.
@@ -2980,6 +3045,11 @@ fn default_global_system_prompt_without_security() -> String {
         PREVIOUS_DEFAULT_GLOBAL_SYSTEM_PROMPT,
         SECURITY_SECTION_START,
     )
+}
+
+/// The default global prompt before the Jean Links section was added.
+fn default_global_system_prompt_without_links() -> String {
+    without_section(&default_global_system_prompt(), LINKS_SECTION_START)
 }
 
 /// The default global prompt before the Jean Secrets section was added.
@@ -3024,6 +3094,7 @@ pub(crate) fn is_legacy_default_global_system_prompt(prompt: &str) -> bool {
         || normalized.trim() == default_global_system_prompt_without_security().trim()
         || normalized.trim() == default_global_system_prompt_without_secrets().trim()
         || normalized.trim() == default_global_system_prompt_with_legacy_ui_verification().trim()
+        || normalized.trim() == default_global_system_prompt_without_links().trim()
     {
         return true;
     }
@@ -3587,13 +3658,14 @@ impl MagicPrompts {
 impl Default for AppPreferences {
     fn default() -> Self {
         Self {
-            theme: "system".to_string(),
+            theme: "dark".to_string(),
             selected_model: default_model(),
             thinking_level: default_thinking_level(),
             terminal: default_terminal(),
             terminal_renderer: default_terminal_renderer(),
             terminal_font: default_terminal_font(),
             terminal_font_size: default_terminal_font_size(),
+            terminal_font_custom: None,
             editor: default_editor(),
             open_in: default_open_in(),
             auto_branch_naming: default_auto_branch_naming(),
@@ -3609,7 +3681,6 @@ impl Default for AppPreferences {
             applied_keybinding_migrations: Vec::new(),
             syntax_theme_dark: default_syntax_theme_dark(),
             syntax_theme_light: default_syntax_theme_light(),
-            sidebar_hover_open_enabled: default_sidebar_hover_open_enabled(),
             keep_ai_servers_warm: default_keep_ai_servers_warm(),
             magic_prompts: MagicPrompts::default(),
             magic_prompt_models: MagicPromptModels::default(),
@@ -3636,7 +3707,6 @@ impl Default for AppPreferences {
             auto_pull_base_branch: default_auto_pull_base_branch(),
             auto_delete_worktree_on_pr_merged: default_auto_delete_worktree_on_pr_merged(),
             debug_mode_enabled: false,
-            agents_enabled: false,
             default_effort_level: default_effort_level(),
             default_enabled_mcp_servers: Vec::new(),
             known_mcp_servers: Vec::new(),
@@ -3684,6 +3754,7 @@ impl Default for AppPreferences {
             opencode_auto_steer_enabled: default_opencode_auto_steer(),
             claude_auto_steer_enabled: default_claude_auto_steer(),
             claude_auto_compact_window: None,
+            cli_extra_args: Default::default(),
             codex_auto_compact_token_limit: None,
             opencode_auto_compact: None,
             pi_auto_compact: None,
@@ -3701,6 +3772,9 @@ impl Default for AppPreferences {
             build_effort_level: None,
             yolo_effort_level: None,
             linear_api_key: None,
+            plane_api_key: None,
+            plane_workspace_slug: None,
+            plane_base_url: None,
             sentry_auth_token: None,
             claude_cli_source: default_cli_source(),
             codex_cli_source: default_cli_source(),
@@ -3823,25 +3897,9 @@ pub struct UIState {
     #[serde(default)]
     pub review_sidebar_visible: Option<bool>,
 
-    /// Modal terminal drawer open state per worktree
+    /// Right panel terminal tab open state per worktree
     #[serde(default)]
     pub modal_terminal_open: std::collections::HashMap<String, bool>,
-
-    /// Modal terminal dock mode
-    #[serde(default)]
-    pub modal_terminal_dock_mode: Option<String>,
-
-    /// Legacy pinned state; maps to right dock when true
-    #[serde(default)]
-    pub modal_terminal_pinned: Option<bool>,
-
-    /// Modal terminal width in pixels for left/right dock
-    #[serde(default)]
-    pub modal_terminal_width: Option<f64>,
-
-    /// Modal terminal height in pixels for bottom dock
-    #[serde(default)]
-    pub modal_terminal_height: Option<f64>,
 
     /// Terminal instances persisted per worktree for restoration after web refresh
     #[serde(default)]
@@ -3879,37 +3937,9 @@ pub struct UIState {
     #[serde(default)]
     pub browser_active_tab_ids: std::collections::HashMap<String, String>,
 
-    /// Browser side-pane open state per worktree
-    #[serde(default)]
-    pub browser_side_pane_open: std::collections::HashMap<String, bool>,
-
-    /// Browser side-pane width in pixels (global)
-    #[serde(default)]
-    pub browser_side_pane_width: Option<f64>,
-
-    /// Browser modal drawer open state per worktree
+    /// Right panel browser tab open state per worktree
     #[serde(default)]
     pub browser_modal_open: std::collections::HashMap<String, bool>,
-
-    /// Browser modal drawer dock mode
-    #[serde(default)]
-    pub browser_modal_dock_mode: Option<String>,
-
-    /// Browser modal drawer width in pixels for left/right dock
-    #[serde(default)]
-    pub browser_modal_width: Option<f64>,
-
-    /// Browser modal drawer height in pixels for bottom dock
-    #[serde(default)]
-    pub browser_modal_height: Option<f64>,
-
-    /// Browser bottom panel open state per worktree
-    #[serde(default)]
-    pub browser_bottom_panel_open: std::collections::HashMap<String, bool>,
-
-    /// Browser bottom panel height in pixels (global)
-    #[serde(default)]
-    pub browser_bottom_panel_height: Option<f64>,
 
     /// Last-accessed timestamps per project for recency sorting (projectId → unix ms)
     #[serde(default)]
@@ -3935,10 +3965,6 @@ pub struct UIState {
     /// Failed-run badges only count runs not present in this list.
     #[serde(default)]
     pub seen_failed_workflow_run_ids: Vec<u64>,
-
-    /// Agent ID → newest agent update time (Unix seconds) the user has seen
-    #[serde(default)]
-    pub agent_updates_seen_at: std::collections::HashMap<String, u64>,
 
     /// Sessions armed for auto-continue after a usage limit resets
     #[serde(default)]
@@ -4082,10 +4108,6 @@ impl Default for UIState {
             expanded_queued_prompts_sessions: Vec::new(),
             review_sidebar_visible: None,
             modal_terminal_open: std::collections::HashMap::new(),
-            modal_terminal_dock_mode: None,
-            modal_terminal_pinned: None,
-            modal_terminal_width: None,
-            modal_terminal_height: None,
             terminal_instances: std::collections::HashMap::new(),
             terminal_active_ids: std::collections::HashMap::new(),
             terminal_panel_open: std::collections::HashMap::new(),
@@ -4095,21 +4117,13 @@ impl Default for UIState {
             session_primary_surface: std::collections::HashMap::new(),
             browser_tabs: std::collections::HashMap::new(),
             browser_active_tab_ids: std::collections::HashMap::new(),
-            browser_side_pane_open: std::collections::HashMap::new(),
-            browser_side_pane_width: None,
             browser_modal_open: std::collections::HashMap::new(),
-            browser_modal_dock_mode: None,
-            browser_modal_width: None,
-            browser_modal_height: None,
-            browser_bottom_panel_open: std::collections::HashMap::new(),
-            browser_bottom_panel_height: None,
             project_access_timestamps: std::collections::HashMap::new(),
             dashboard_worktree_collapse_overrides: std::collections::HashMap::new(),
             project_canvas_settings: std::collections::HashMap::new(),
             pinned_recent_session_ids: Vec::new(),
             last_opened_per_project: std::collections::HashMap::new(),
             seen_failed_workflow_run_ids: Vec::new(),
-            agent_updates_seen_at: std::collections::HashMap::new(),
             auto_resume: Vec::new(),
             git_diff_view_mode: None,
             version: default_ui_state_version(),
@@ -4369,16 +4383,38 @@ async fn save_preferences(app: AppHandle, mut preferences: AppPreferences) -> Re
 /// This avoids race conditions when multiple components save concurrently.
 async fn patch_preferences(app: AppHandle, patch: Value) -> Result<(), String> {
     let current = load_preferences(app.clone()).await?;
+    let merged = merge_preferences_patch(&current, &patch)?;
+    save_preferences(app, merged).await
+}
+
+/// Old key → current key for renamed preferences (the `#[serde(alias)]` pairs).
+/// A patch from an older client still uses the old key. Merged as-is, the
+/// object would hold both keys and serde rejects it as a duplicate field.
+const RENAMED_PREFERENCE_KEYS: &[(&str, &str)] = &[
+    ("selected_gemini_model", "selected_antigravity_model"),
+    (
+        "gemini_auto_steer_enabled",
+        "antigravity_auto_steer_enabled",
+    ),
+    ("gemini_cli_source", "antigravity_cli_source"),
+];
+
+fn merge_preferences_patch(
+    current: &AppPreferences,
+    patch: &Value,
+) -> Result<AppPreferences, String> {
     let mut current_json =
-        serde_json::to_value(&current).map_err(|e| format!("Serialize error: {e}"))?;
+        serde_json::to_value(current).map_err(|e| format!("Serialize error: {e}"))?;
     if let (Some(base), Some(patch_obj)) = (current_json.as_object_mut(), patch.as_object()) {
         for (key, value) in patch_obj {
-            base.insert(key.clone(), value.clone());
+            let key = RENAMED_PREFERENCE_KEYS
+                .iter()
+                .find(|(old, _)| old == key)
+                .map_or(key.as_str(), |(_, new)| *new);
+            base.insert(key.to_string(), value.clone());
         }
     }
-    let merged: AppPreferences =
-        serde_json::from_value(current_json).map_err(|e| format!("Merge error: {e}"))?;
-    save_preferences(app, merged).await
+    serde_json::from_value(current_json).map_err(|e| format!("Merge error: {e}"))
 }
 
 const SERVER_PREFERENCES_SCHEMA_VERSION: u32 = 1;
@@ -4389,6 +4425,7 @@ const CLIENT_ONLY_PREFERENCE_KEYS: &[&str] = &[
     "terminal_renderer",
     "terminal_font",
     "terminal_font_size",
+    "terminal_font_custom",
     "editor",
     "open_in",
     "ui_font_size",
@@ -4440,7 +4477,12 @@ fn server_preferences_value(preferences: &AppPreferences) -> Result<Value, Strin
     for key in CLIENT_ONLY_PREFERENCE_KEYS {
         object.remove(*key);
     }
-    for key in ["linear_api_key", "sentry_auth_token", "http_server_token"] {
+    for key in [
+        "linear_api_key",
+        "plane_api_key",
+        "sentry_auth_token",
+        "http_server_token",
+    ] {
         let configured = object
             .get(key)
             .is_some_and(|value| value.as_str().is_some_and(|secret| !secret.is_empty()));
@@ -4793,6 +4835,32 @@ mod ui_state_pin_tests {
 
     fn write_state(path: &std::path::Path, ui_state: &UIState) {
         std::fs::write(path, serde_json::to_string_pretty(ui_state).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn reads_state_saved_with_removed_dock_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ui-state.json");
+        std::fs::write(
+            &path,
+            r#"{
+                "active_worktree_id": "worktree-1",
+                "modal_terminal_open": { "worktree-1": true },
+                "modal_terminal_dock_mode": "right",
+                "modal_terminal_pinned": true,
+                "modal_terminal_width": 480,
+                "browser_side_pane_open": { "worktree-1": true },
+                "browser_modal_dock_mode": "bottom",
+                "browser_bottom_panel_open": { "worktree-1": true },
+                "browser_bottom_panel_height": 390
+            }"#,
+        )
+        .unwrap();
+
+        let state = read_ui_state_file(&path).unwrap();
+
+        assert_eq!(state.active_worktree_id.as_deref(), Some("worktree-1"));
+        assert_eq!(state.modal_terminal_open.get("worktree-1"), Some(&true));
     }
 
     #[test]
@@ -5681,11 +5749,6 @@ pub fn initialize_runtime(context: &RuntimeContext) -> Result<(), String> {
     context.manage(task_manager);
     chat::auth_failure::start_auth_failure_listener(context);
     auto_fix::scheduler::start_auto_fix_scheduler(context.clone());
-    // Agents keep working without clients: open their database and start the loop.
-    match agents::init(context) {
-        Ok(()) => agents::start(context.clone()),
-        Err(error) => log::error!("Agents are unavailable: {error}"),
-    }
 
     // Closed sessions stay on disk for DELETED_ITEM_RETENTION_DAYS. Purge once
     // now and then daily, for the desktop app and the headless server alike.
@@ -6070,6 +6133,22 @@ async fn wait_for_shutdown_signal() -> Result<(), String> {
         .map_err(|error| format!("Failed to listen for Ctrl-C: {error}"))
 }
 
+/// Headless mode has no Tauri log plugin, so `log::*!` calls go nowhere
+/// without this (issue #980). Same defaults as the desktop app; `RUST_LOG`
+/// overrides them. Write errors are ignored, so a closed stderr is safe.
+fn init_headless_logger() {
+    let default_level = if cfg!(debug_assertions) {
+        log::LevelFilter::Debug
+    } else {
+        log::LevelFilter::Info
+    };
+    let _ = env_logger::Builder::new()
+        .filter_level(default_level)
+        .filter_module("reqwest", log::LevelFilter::Warn)
+        .parse_default_env()
+        .try_init();
+}
+
 /// Run the standalone Axum adapter until it receives a shutdown signal.
 pub async fn run_server() -> Result<(), String> {
     // Host modes (MCP stdio, PI RPC, Grok/Kimi ACP, Muse MSP) return before the rest of
@@ -6100,6 +6179,7 @@ pub async fn run_server() -> Result<(), String> {
         chat::muse::run_muse_msp_host_from_args()?;
         return Ok(());
     }
+    init_headless_logger();
     async_runtime::set(tokio::runtime::Handle::current());
     #[cfg(target_os = "linux")]
     platform::fix_linux_path();

@@ -24,18 +24,22 @@ fn execution_mode_instruction(execution_mode: Option<&str>) -> Option<&'static s
     match execution_mode.unwrap_or("build") {
         "build" | "auto" | "supervised" => Some(
             "You are in BUILD MODE. Start implementing immediately. \
-             Do NOT enter plan mode and do NOT use ExitPlanMode unless the user explicitly asks \
-             for a new plan. If a required decision is missing, use AskUserQuestion instead of \
-             ExitPlanMode; if AskUserQuestion is not in your tool set, ask inline: one line \
-             with the question, then `Reply with a number:`, then 2-8 numbered short options.",
+             Do NOT use EnterPlanMode or ExitPlanMode. If the user asks for a plan to review \
+             or approve first, do not edit files or run mutating commands: reply with the plan \
+             and end your turn, then implement only after the user approves. \
+             If a required decision is missing, use AskUserQuestion; if AskUserQuestion is not \
+             in your tool set, ask inline: one line with the question, then `Reply with a number:`, \
+             then 2-8 numbered short options.",
         ),
         "yolo" => Some(
             "You are in FULL ACCESS MODE. Start implementing immediately. \
-             Do NOT enter plan mode and do NOT use ExitPlanMode unless the user explicitly asks \
-             for a new plan. Do not ask for confirmation before routine implementation steps. \
-             If a required decision is missing, use AskUserQuestion instead of ExitPlanMode; \
-             if AskUserQuestion is not in your tool set, ask inline: one line with the \
-             question, then `Reply with a number:`, then 2-8 numbered short options.",
+             Do NOT use EnterPlanMode or ExitPlanMode. If the user asks for a plan to review \
+             or approve first, do not edit files or run mutating commands: reply with the plan \
+             and end your turn, then implement only after the user approves. \
+             Do not ask for confirmation before routine implementation steps. \
+             If a required decision is missing, use AskUserQuestion; if AskUserQuestion is not \
+             in your tool set, ask inline: one line with the question, then `Reply with a number:`, \
+             then 2-8 numbered short options.",
         ),
         _ => None,
     }
@@ -414,6 +418,23 @@ fn split_fast_model(model: &str) -> (&str, bool) {
     }
 }
 
+fn disallowed_tools_args(execution_mode: Option<&str>) -> Vec<String> {
+    let mut tools = Vec::new();
+    // In implement modes, remove both plan tools: EnterPlanMode would switch
+    // the CLI into plan permission with no way out, and ExitPlanMode would loop
+    // back into plan approval. Jean's Plan mode is the way to plan.
+    if matches!(
+        execution_mode.unwrap_or("build"),
+        "build" | "yolo" | "auto" | "supervised"
+    ) {
+        tools.extend(["EnterPlanMode", "ExitPlanMode"]);
+    }
+    tools
+        .into_iter()
+        .flat_map(|tool| ["--disallowedTools".to_string(), tool.to_string()])
+        .collect()
+}
+
 fn claude_permission_mode(execution_mode: Option<&str>) -> &'static str {
     match execution_mode.unwrap_or("build") {
         "supervised" => "default",
@@ -670,7 +691,6 @@ fn build_claude_args(
     effort_level: Option<&EffortLevel>,
     allowed_tools: Option<&[String]>,
     parallel_execution_prompt: Option<&str>,
-    agent_system_prompt: Option<&str>,
     ai_language: Option<&str>,
     mcp_config: Option<&str>,
     chrome_enabled: bool,
@@ -728,8 +748,7 @@ fn build_claude_args(
     let linked_project_paths: Vec<String> = load_projects_data(app)
         .ok()
         .and_then(|data| {
-            let worktree = data.find_worktree(worktree_id)?;
-            let project = data.find_project(&worktree.project_id)?;
+            let project = data.project_for_worktree(worktree_id)?;
             Some(
                 project
                     .linked_project_ids
@@ -776,15 +795,7 @@ fn build_claude_args(
         env_vars.push(("IS_SANDBOX".to_string(), "1".to_string()));
     }
 
-    // In build/yolo, remove ExitPlanMode entirely so Claude can't loop back
-    // into plan-approval after the user already approved one.
-    if matches!(
-        execution_mode.unwrap_or("build"),
-        "build" | "yolo" | "auto" | "supervised"
-    ) {
-        args.push("--disallowedTools".to_string());
-        args.push("ExitPlanMode".to_string());
-    }
+    args.extend(disallowed_tools_args(execution_mode));
 
     env_vars.extend(custom_profile_process_env(
         load_custom_profile_env_vars(custom_profile_name),
@@ -963,33 +974,28 @@ fn build_claude_args(
         system_prompt_parts.push(mode_instruction.to_string());
     }
 
-    // Agent role prompt. Kept after the global prompt, separate from fan-out.
-    super::push_trimmed_prompt(&mut system_prompt_parts, agent_system_prompt);
-
     // Per-project custom system prompt + linked project instructions
     if let Ok(data) = load_projects_data(app) {
-        if let Some(worktree) = data.find_worktree(worktree_id) {
-            if let Some(project) = data.find_project(&worktree.project_id) {
-                if let Some(prompt) = &project.custom_system_prompt {
-                    let prompt = prompt.trim();
-                    if !prompt.is_empty() {
-                        system_prompt_parts.push(prompt.to_string());
-                    }
+        if let Some(project) = data.project_for_worktree(worktree_id) {
+            if let Some(prompt) = &project.custom_system_prompt {
+                let prompt = prompt.trim();
+                if !prompt.is_empty() {
+                    system_prompt_parts.push(prompt.to_string());
                 }
+            }
 
-                // Linked projects: inject instruction to check their directories
-                if !linked_project_paths.is_empty() {
-                    let dirs_list = linked_project_paths
-                        .iter()
-                        .map(|p| format!("- {p}"))
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    system_prompt_parts.push(format!(
-                        "This project is linked to other projects for cross-project context. \
-                         Check the following directories for additional instructions and documentation \
-                         (e.g., CLAUDE.md, AGENTS.md, docs/):\n{dirs_list}"
-                    ));
-                }
+            // Linked projects: inject instruction to check their directories
+            if !linked_project_paths.is_empty() {
+                let dirs_list = linked_project_paths
+                    .iter()
+                    .map(|p| format!("- {p}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                system_prompt_parts.push(format!(
+                    "This project is linked to other projects for cross-project context. \
+                     Check the following directories for additional instructions and documentation \
+                     (e.g., CLAUDE.md, AGENTS.md, docs/):\n{dirs_list}"
+                ));
             }
         }
     }
@@ -1148,6 +1154,11 @@ fn build_claude_args(
     }
 
     all_context_paths.extend(get_discussion_context_paths(app, session_id, worktree_id));
+    all_context_paths.extend(crate::projects::plane_issues::get_plane_context_paths(
+        app,
+        session_id,
+        worktree_id,
+    ));
 
     // Check for attached saved context files
     if let Ok(app_data_dir) = app.path().app_data_dir() {
@@ -1229,6 +1240,13 @@ fn build_claude_args(
                     s.contains("git-context") && s.contains("-linear-")
                 })
                 .count();
+            let plane_count = all_context_paths
+                .iter()
+                .filter(|p| {
+                    let s = p.to_string_lossy();
+                    s.contains("git-context") && s.contains("-plane-")
+                })
+                .count();
             let saved_context_count = all_context_paths
                 .iter()
                 .filter(|p| {
@@ -1263,6 +1281,7 @@ fn build_claude_args(
                     || advisory_count > 0
                     || discussion_count > 0
                     || linear_count > 0
+                    || plane_count > 0
                     || saved_context_count > 0
                 {
                     combined_content.push_str("**Summary:**\n");
@@ -1287,6 +1306,9 @@ fn build_claude_args(
                     }
                     if linear_count > 0 {
                         combined_content.push_str(&format!("- {} Linear Issue(s)\n", linear_count));
+                    }
+                    if plane_count > 0 {
+                        combined_content.push_str(&format!("- {plane_count} Plane Work Item(s)\n"));
                     }
                     if saved_context_count > 0 {
                         combined_content
@@ -1538,7 +1560,6 @@ pub fn execute_claude_detached(
     effort_level: Option<&EffortLevel>,
     allowed_tools: Option<&[String]>,
     parallel_execution_prompt: Option<&str>,
-    agent_system_prompt: Option<&str>,
     ai_language: Option<&str>,
     mcp_config: Option<&str>,
     chrome_enabled: bool,
@@ -1572,7 +1593,7 @@ pub fn execute_claude_detached(
     }
 
     // Build args
-    let (args, env_vars) = build_claude_args(
+    let (mut args, env_vars) = build_claude_args(
         app,
         session_id,
         worktree_id,
@@ -1583,13 +1604,27 @@ pub fn execute_claude_detached(
         effort_level,
         allowed_tools,
         parallel_execution_prompt,
-        agent_system_prompt,
         ai_language,
         mcp_config,
         chrome_enabled,
         custom_profile_name,
         working_dir,
     );
+    match super::extra_args::extra_args_for(app, &super::types::Backend::Claude, &args) {
+        Ok(extra) => args.extend(extra),
+        Err(error_msg) => {
+            log::error!("{error_msg}");
+            let _ = app.emit_all(
+                "chat:error",
+                &ErrorEvent {
+                    session_id: session_id.to_string(),
+                    worktree_id: worktree_id.to_string(),
+                    error: error_msg.clone(),
+                },
+            );
+            return Err(error_msg);
+        }
+    }
 
     // Log the full Claude CLI command for debugging
     // Redact inline JSON values (e.g. --mcp-config) so server env tokens and headers stay out of logs.
@@ -1854,6 +1889,10 @@ pub fn tail_claude_output(
     let mut api_error: Option<String> = None;
     // `--resume` with an unknown session id ("No conversation found ...").
     let mut session_not_found = false;
+    // A `result` with `is_error: false` was seen: the CLI finished the turn.
+    // Plain stderr lines (warnings) then do not fail it, even when the turn
+    // has no assistant text, e.g. `/compact` (#977).
+    let mut result_succeeded = false;
 
     // Track Monitor tool_use_ids that are currently armed along with their
     // arm-time and declared timeout_ms. Claude CLI keeps the stream open
@@ -2104,7 +2143,7 @@ pub fn tail_claude_output(
 
             match msg_type {
                 "steered_user_message" => {
-                    // Written by the Claude host when the CLI consumed a steer.
+                    // Written by the Claude host when it accepts a steer.
                     if let Some(text) = msg.get("text").and_then(|v| v.as_str()) {
                         content_blocks.push(ContentBlock::UserInput {
                             text: text.to_string(),
@@ -2587,6 +2626,7 @@ pub fn tail_claude_output(
                         // A later successful turn (e.g. Monitor wake-up or CLI
                         // retry) supersedes an earlier error.
                         api_error = None;
+                        result_succeeded = true;
                         if full_content.is_empty() {
                             if let Some(result) =
                                 msg.get("result").and_then(|v| v.as_str()).filter(|text| {
@@ -3116,6 +3156,11 @@ pub fn tail_claude_output(
                 error,
             },
         );
+    } else if !error_lines.is_empty() && result_succeeded {
+        log::debug!(
+            "Ignoring CLI stderr for successful session {session_id}: {}",
+            error_lines.join("\n")
+        );
     } else if !error_lines.is_empty() && full_content.is_empty() {
         error_emitted = true;
         let error_text = error_lines.join("\n");
@@ -3314,7 +3359,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             false,
             None,
             tmp.path(),
@@ -3326,7 +3370,7 @@ mod tests {
     }
 
     // Regression for #49: the actual run arguments must carry the lifecycle
-    // warning, including on resume and with a custom agent prompt.
+    // warning, including on resume.
     #[test]
     fn run_prompt_warns_before_question_handoff_kills_background_work() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3343,7 +3387,6 @@ mod tests {
                 None,
                 None,
                 None,
-                Some("Custom agent instructions"),
                 None,
                 None,
                 false,
@@ -3359,7 +3402,6 @@ mod tests {
             assert!(prompt.contains("wait for all background tasks to finish"));
             assert!(prompt.contains("collect their output"));
             assert!(prompt.contains("ask inline instead"));
-            assert!(prompt.contains("Custom agent instructions"));
         }
     }
 
@@ -3393,6 +3435,29 @@ mod tests {
                 usize::from(real_reply.is_some())
             );
         }
+    }
+
+    #[test]
+    fn implement_modes_disallow_plan_tools() {
+        for mode in [
+            None,
+            Some("build"),
+            Some("yolo"),
+            Some("auto"),
+            Some("supervised"),
+        ] {
+            assert_eq!(
+                disallowed_tools_args(mode),
+                [
+                    "--disallowedTools",
+                    "EnterPlanMode",
+                    "--disallowedTools",
+                    "ExitPlanMode"
+                ],
+                "{mode:?}"
+            );
+        }
+        assert_eq!(disallowed_tools_args(Some("plan")), [] as [&str; 0]);
     }
 
     #[test]
@@ -3664,6 +3729,35 @@ mod tests {
         let response = tail_fixture_with_pid("noop-last", fixture, None, dead_pid);
         assert!(response.cancelled);
         assert!(response.content.is_empty());
+    }
+
+    #[test]
+    fn stderr_warning_does_not_fail_successful_turn_without_text() {
+        // `/compact`: no assistant text, a stderr warning, a successful result (#977).
+        let fixture = concat!(
+            "Warning: claude.ai MCP servers blocked by enterprise policy: claude.ai X\n",
+            r#"{"type":"system","subtype":"init","session_id":"s1"}"#,
+            "\n",
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s1"}"#,
+            "\n"
+        );
+        let response = tail_fixture("compact-warning", fixture, None);
+        assert!(!response.error_emitted);
+        assert!(!response.cancelled);
+        assert_eq!(response.session_id, "s1");
+    }
+
+    #[test]
+    fn stderr_without_result_still_fails_turn() {
+        let fixture = concat!(
+            "Error: something broke\n",
+            r#"{"type":"system","subtype":"init","session_id":"s1"}"#,
+            "\n",
+            r#"{"type":"jean_claude_host_exit","code":1}"#,
+            "\n"
+        );
+        let response = tail_fixture("stderr-noresult", fixture, None);
+        assert!(response.error_emitted);
     }
 
     #[test]

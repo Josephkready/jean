@@ -9,6 +9,7 @@ import type {
   EffortLevel,
   ExecutionMode,
   Backend,
+  UsageData,
 } from '@/types/chat'
 import type { RefObject } from 'react'
 import type { McpServerInfo } from '@/types/chat'
@@ -35,6 +36,7 @@ export interface ViewingContext {
     | 'security'
     | 'advisory'
     | 'linear'
+    | 'plane'
     | 'sentry'
   number?: number
   slug?: string
@@ -50,8 +52,6 @@ export interface ChatToolbarProps {
   hasPendingAttachments: boolean
   hasInputValue: boolean
   executionMode: ExecutionMode
-  /** Agent chats cannot use Plan mode */
-  hidePlanMode?: boolean
   selectedBackend: Backend
   selectedModel: string
   selectedProvider: string | null
@@ -85,6 +85,10 @@ export interface ChatToolbarProps {
   runScripts?: string[]
   packageScripts?: PackageScript[]
   favoritePackageScripts?: string[]
+  /** Latest run's token breakdown (context size chip). */
+  sessionLatestUsage?: UsageData | null
+  /** Session-wide token totals across runs. */
+  sessionTotalUsage?: UsageData | null
 
   loadedIssueContexts: LoadedIssueContext[]
   loadedPRContexts: LoadedPullRequestContext[]

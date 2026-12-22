@@ -154,6 +154,8 @@ export interface Project {
   linear_api_key?: string | null
   /** Linear team ID to filter issues (undefined/null = show all teams) */
   linear_team_id?: string | null
+  /** Plane settings for this project; empty values fall back to global settings */
+  plane?: PlaneProjectSettings | null
   /** Sentry auth token override for this project */
   sentry_auth_token?: string | null
   /** Sentry organization slug */
@@ -290,6 +292,10 @@ export interface Worktree {
   issue_number?: number
   /** Linear issue identifier (e.g. "ENG-123", if created from a Linear issue) */
   linear_issue_identifier?: string
+  /** Sentry issue short ID (e.g. "JEAN-42", if created from a Sentry issue) */
+  sentry_issue_short_id?: string
+  /** Plane work item identifier (e.g. "PROJ-123", if created from a Plane work item) */
+  plane_work_item_identifier?: string
   /** Dependabot security alert number (if created from a security alert) */
   security_alert_number?: number
   /** Dependabot security alert URL on GitHub */
@@ -760,4 +766,14 @@ export interface MergeConflictsResponse {
   conflicts: string[]
   /** Diff showing conflict markers */
   conflict_diff: string
+}
+
+/** Per-project Plane settings (snake_case, persisted) */
+export interface PlaneProjectSettings {
+  api_key?: string | null
+  workspace_slug?: string | null
+  /** API base URL; empty = Plane Cloud (https://api.plane.so) */
+  base_url?: string | null
+  /** Plane project UUID to filter work items; empty = all projects */
+  project_id?: string | null
 }

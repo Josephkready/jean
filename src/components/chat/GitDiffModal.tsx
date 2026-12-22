@@ -1447,12 +1447,7 @@ export function GitDiffModal({
                           <GitCommitHorizontal className="h-3.5 w-3.5 shrink-0" />
                         )}
                         <span>{commitButtonLabel}</span>
-                        <Kbd
-                          modHint
-                          className="bg-primary-foreground/15 text-primary-foreground/80"
-                        >
-                          {COMMIT_SHORTCUT_LABEL}
-                        </Kbd>
+                        <Kbd modHint>{COMMIT_SHORTCUT_LABEL}</Kbd>
                       </button>
                     </TooltipTrigger>
                     <TooltipContent>
@@ -1554,26 +1549,14 @@ export function GitDiffModal({
           {activeDiffType !== 'commits' && activeDiffType !== 'checkpoints' && (
             <>
               {/* Comment bar - above sidebar and main content */}
-              {hasFiles && (
+              {hasFiles && showCommentInput && (
                 <div className="mt-2 shrink-0">
-                  {/* Hint when no selection */}
-                  {!selectedRange && comments.length === 0 && (
-                    <div className="flex items-center gap-2 px-3 h-10 text-muted-foreground">
-                      <MessageSquarePlus className="h-4 w-4 shrink-0" />
-                      <span className="text-sm">
-                        Click on line numbers to select code and add comments
-                      </span>
-                    </div>
-                  )}
-                  {/* Comment input bar */}
-                  {showCommentInput && (
-                    <CommentInputBar
-                      activeFileName={activeFileName}
-                      selectedRange={selectedRange}
-                      onAddComment={handleAddComment}
-                      onCancel={handleCancelComment}
-                    />
-                  )}
+                  <CommentInputBar
+                    activeFileName={activeFileName}
+                    selectedRange={selectedRange}
+                    onAddComment={handleAddComment}
+                    onCancel={handleCancelComment}
+                  />
                 </div>
               )}
 
@@ -1677,7 +1660,7 @@ export function GitDiffModal({
                             {displayNameMap.get(selectedFile.key) ??
                               getFilename(selectedFile.fileName)}
                           </span>
-                          <span className="text-muted-foreground/60">
+                          <span className="text-muted-foreground">
                             {selectedFileIndex + 1}/{filteredFiles.length}
                           </span>
                           <ChevronsUpDown className="h-3 w-3 ml-auto shrink-0" />

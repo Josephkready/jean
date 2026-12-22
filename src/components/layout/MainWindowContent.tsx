@@ -21,8 +21,6 @@ import { scheduleIdleWork } from '@/lib/idle'
 import { lazyWithPreload, preloadWhenIdle } from '@/lib/lazy-preload'
 import { peekWebReloadState } from '@/lib/web-reload-state'
 import { useIsMobile } from '@/hooks/use-mobile'
-import { AgentNotificationsListener } from '@/components/agents/AgentNotificationsListener'
-import { useShowAgents } from '@/components/agents/agents-feature'
 import { ServerOfflineView, useUnreachableServer } from './ServerOfflineView'
 
 const ChatWindow = lazyWithPreload(() =>
@@ -38,13 +36,6 @@ const ProjectCanvasView = lazyWithPreload(() => {
   void import('@/components/chat/SessionChatModal').catch(() => undefined)
   return canvas.then(mod => ({ default: mod.ProjectCanvasView }))
 })
-
-// Agents are opt-in; a chat-only session never loads their page.
-const AgentPage = lazyWithPreload(() =>
-  import('@/components/agents/AgentPage').then(mod => ({
-    default: mod.AgentPage,
-  }))
-)
 
 /**
  * Every session opens on the project canvas, so fetch its chunk as soon as
@@ -98,7 +89,6 @@ export const MainWindowContent = memo(function MainWindowContent({
 }: MainWindowContentProps) {
   const activeWorktreePath = useChatStore(state => state.activeWorktreePath)
   const activeWorktreeId = useChatStore(state => state.activeWorktreeId)
-  const showAgents = useShowAgents()
   const isMobile = useIsMobile()
 
   const selectedProjectId = useProjectsStore(state => state.selectedProjectId)
@@ -121,8 +111,7 @@ export const MainWindowContent = memo(function MainWindowContent({
 
   const realProjects = projects.filter(p => !isFolder(p))
 
-  const showWelcome =
-    !showAgents && !activeWorktreePath && !selectedProjectId && !children
+  const showWelcome = !activeWorktreePath && !selectedProjectId && !children
   const shouldCheckBackends = backendCheckReady && showWelcome
   const { installedBackends, isLoading: backendsLoading } =
     useInstalledBackends({
@@ -233,7 +222,7 @@ export const MainWindowContent = memo(function MainWindowContent({
         >
           <Plus className="mr-2 h-4 w-4" />
           Add Your First Project
-          <Kbd className="ml-2 h-5 px-1.5 text-2xs">↵</Kbd>
+          <Kbd className="ml-2">↵</Kbd>
         </Button>
       )}
     </div>
@@ -246,7 +235,6 @@ export const MainWindowContent = memo(function MainWindowContent({
         className
       )}
     >
-      <AgentNotificationsListener />
       {sidebarSwipeIndicator?.isSwiping && (
         <div
           className="pointer-events-none absolute top-1/2 z-[60] flex -translate-y-1/2 items-center justify-center"
@@ -263,7 +251,7 @@ export const MainWindowContent = memo(function MainWindowContent({
           />
         </div>
       )}
-      {activeWorktreePath && !showAgents && !unreachableServer ? (
+      {activeWorktreePath && !unreachableServer ? (
         <div
           ref={isMobile ? sidebarSwipeContainerRef : undefined}
           className="relative h-full w-full"
@@ -287,13 +275,7 @@ export const MainWindowContent = memo(function MainWindowContent({
           className="relative flex h-full w-full min-w-0 flex-col bg-background"
           data-testid="mobile-swipe-open-sidebar"
         >
-          {showAgents ? (
-            <Suspense fallback={<ViewLoading />}>
-              <AgentPage />
-            </Suspense>
-          ) : (
-            nonChatContent
-          )}
+          {nonChatContent}
         </div>
       )}
     </div>

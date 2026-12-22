@@ -415,8 +415,6 @@ export function UnreadBell({ title, hideTitle }: UnreadBellProps) {
       // ProjectCanvasView consumes pendingAutoOpenSessionIds in its own effect.
       const ui = useUIStore.getState()
       ui.markWorktreeForAutoOpenSession(item.worktreeId, item.session.id)
-      // Leave the Agents page so the project canvas can open the session
-      ui.setRailSection('workspace')
 
       // Mark read AFTER auto-open is queued so unreadCount->0 unmount can't race
       // the modal-open path. Bell popover closes via the unreadCount===0 check.
@@ -530,9 +528,7 @@ export function UnreadBell({ title, hideTitle }: UnreadBellProps) {
         collisionPadding={16}
         className={cn(
           'p-0',
-          isMobile
-            ? 'w-[calc(100vw-2rem)]'
-            : 'w-[min(440px,calc(100vw-2rem))]'
+          isMobile ? 'w-[calc(100vw-2rem)]' : 'w-[min(440px,calc(100vw-2rem))]'
         )}
         tabIndex={-1}
         onKeyDown={handleKeyDown}
@@ -592,15 +588,15 @@ export function UnreadBell({ title, hideTitle }: UnreadBellProps) {
                   />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-2xs font-medium uppercase tracking-wider text-muted-foreground/50 shrink-0">
+                      <span className="text-2xs font-medium uppercase tracking-wider text-muted-foreground shrink-0">
                         {item.projectName}
                       </span>
                       {item.serverName && (
-                        <span className="truncate text-2xs text-muted-foreground/50">
+                        <span className="truncate text-2xs text-muted-foreground">
                           · {item.serverName}
                         </span>
                       )}
-                      <span className="text-2xs text-muted-foreground/40 shrink-0 ml-auto">
+                      <span className="text-2xs text-muted-foreground shrink-0 ml-auto">
                         {formatRelativeTime(item.session.updated_at)}
                       </span>
                       {showDesktopKeyboardAffordances &&

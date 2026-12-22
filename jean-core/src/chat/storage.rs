@@ -775,8 +775,7 @@ fn cleanup_orphaned_session_indexes_in_dir(
             continue;
         };
 
-        // Agent sessions use reserved IDs with no worktree record.
-        if valid_index_stems.contains(stem) || crate::agents::is_agent_worktree_id(stem) {
+        if valid_index_stems.contains(stem) {
             continue;
         }
 
@@ -955,6 +954,8 @@ pub fn load_sessions(
                 last_message_at: None,
                 messages: vec![],
                 message_count: Some(entry.message_count),
+                total_usage: None,
+                latest_usage: None,
                 backend,
                 claude_session_id: None,
                 codex_thread_id: None,
@@ -1031,6 +1032,7 @@ pub fn load_sessions(
         default_model: None,
         version: index.version,
         branch_naming_completed: index.branch_naming_completed,
+        deleted_session_activity_at: index.deleted_session_activity_at,
     })
 }
 
@@ -1089,6 +1091,8 @@ where
                 last_message_at: None,
                 messages: vec![],
                 message_count: Some(entry.message_count),
+                total_usage: None,
+                latest_usage: None,
                 backend,
                 claude_session_id: None,
                 codex_thread_id: None,
@@ -1165,6 +1169,7 @@ where
         default_model: None,
         version: index.version,
         branch_naming_completed: index.branch_naming_completed,
+        deleted_session_activity_at: index.deleted_session_activity_at,
     };
 
     // Apply mutation
@@ -1173,6 +1178,7 @@ where
     // Save changes back to index while still holding the same lock.
     index.active_session_id = sessions.active_session_id.clone();
     index.branch_naming_completed = sessions.branch_naming_completed;
+    index.deleted_session_activity_at = sessions.deleted_session_activity_at;
 
     // Update index entries and track which sessions need metadata updates
     let mut session_ids_in_use: std::collections::HashSet<String> =
@@ -1702,6 +1708,7 @@ mod tests {
             sessions: vec![moved_entry.clone(), remaining_entry.clone()],
             version: 1,
             branch_naming_completed: true,
+            deleted_session_activity_at: None,
         };
         let target_existing = SessionIndexEntry {
             id: "target-existing".to_string(),
@@ -1717,6 +1724,7 @@ mod tests {
             sessions: vec![target_existing],
             version: 1,
             branch_naming_completed: true,
+            deleted_session_activity_at: None,
         };
         let mut metadata = SessionMetadata::new(
             moved_entry.id.clone(),
@@ -1760,6 +1768,7 @@ mod tests {
             sessions: vec![entry.clone()],
             version: 1,
             branch_naming_completed: true,
+            deleted_session_activity_at: None,
         };
         let target = WorktreeIndex {
             worktree_id: "target".to_string(),
@@ -1767,6 +1776,7 @@ mod tests {
             sessions: vec![entry],
             version: 1,
             branch_naming_completed: true,
+            deleted_session_activity_at: None,
         };
         let metadata = SessionMetadata::new(
             "session-1".to_string(),
@@ -1931,10 +1941,6 @@ mod tests {
         std::fs::write(index_dir.join("orphan-wt.json"), "{}").expect("write orphan index");
         std::fs::write(index_dir.join("base-old-project.json"), "{}").expect("write stale base");
         std::fs::write(index_dir.join("notes.txt"), "ignore").expect("write non-json");
-        let jean_agent_index = "__jean_agent__.json";
-        let custom_agent_index = "__agent_reviewer__.json";
-        std::fs::write(index_dir.join(jean_agent_index), "{}").expect("write jean agent index");
-        std::fs::write(index_dir.join(custom_agent_index), "{}").expect("write agent index");
 
         let valid_stems = HashSet::from(["wt-1".to_string(), "base-project-1".to_string()]);
 
@@ -1947,8 +1953,6 @@ mod tests {
         assert!(!index_dir.join("orphan-wt.json").exists());
         assert!(!index_dir.join("base-old-project.json").exists());
         assert!(index_dir.join("notes.txt").exists());
-        assert!(index_dir.join(jean_agent_index).exists());
-        assert!(index_dir.join(custom_agent_index).exists());
     }
 
     #[test]

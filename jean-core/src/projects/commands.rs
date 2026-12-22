@@ -830,6 +830,7 @@ pub async fn add_project(
         worktrees_dir: None,
         linear_api_key: None,
         linear_team_id: None,
+        plane: None,
         sentry_auth_token: None,
         sentry_organization_slug: None,
         sentry_project_slug: None,
@@ -993,6 +994,7 @@ pub async fn init_project(
         worktrees_dir: None,
         linear_api_key: None,
         linear_team_id: None,
+        plane: None,
         sentry_auth_token: None,
         sentry_organization_slug: None,
         sentry_project_slug: None,
@@ -1054,6 +1056,7 @@ pub async fn clone_project(
         worktrees_dir: None,
         linear_api_key: None,
         linear_team_id: None,
+        plane: None,
         sentry_auth_token: None,
         sentry_organization_slug: None,
         sentry_project_slug: None,
@@ -1358,6 +1361,7 @@ pub async fn bootstrap_project(
                         default_model: None,
                         version: 2,
                         branch_naming_completed: false,
+                        deleted_session_activity_at: None,
                     }
                 });
                 (worktree_id, sessions)
@@ -1834,6 +1838,7 @@ pub async fn create_worktree(
     linear_context: Option<LinearIssueContext>,
     sentry_context: Option<SentryIssueContext>,
     discussion_context: Option<DiscussionContext>,
+    plane_context: Option<super::plane_issues::PlaneWorkItemDetail>,
     custom_name: Option<String>,
     auto_open_in_jean: Option<bool>,
     origin: Option<String>,
@@ -1960,6 +1965,23 @@ pub async fn create_worktree(
         } else {
             linear_branch
         }
+    } else if let Some(ref ctx) = plane_context {
+        let plane_branch = super::plane_issues::generate_branch_name_from_plane_work_item(
+            &ctx.item.identifier,
+            &ctx.item.title,
+        );
+        if data.worktree_name_exists(&project_id, &plane_branch) {
+            let mut counter = 2;
+            loop {
+                let candidate = format!("{plane_branch}-{counter}");
+                if !data.worktree_name_exists(&project_id, &candidate) {
+                    break candidate;
+                }
+                counter += 1;
+            }
+        } else {
+            plane_branch
+        }
     } else if let Some(ref ctx) = sentry_context {
         let sentry_branch = generate_branch_name_from_sentry_issue(&ctx.short_id, &ctx.title);
         if data.worktree_name_exists(&project_id, &sentry_branch) {
@@ -2064,6 +2086,10 @@ pub async fn create_worktree(
         pr_url: None,
         issue_number: issue_context.as_ref().map(|ctx| ctx.number),
         linear_issue_identifier: linear_context.as_ref().map(|ctx| ctx.identifier.clone()),
+        sentry_issue_short_id: sentry_context.as_ref().map(|ctx| ctx.short_id.clone()),
+        plane_work_item_identifier: plane_context
+            .as_ref()
+            .map(|ctx| ctx.item.identifier.clone()),
         security_alert_number: security_context.as_ref().map(|ctx| ctx.number),
         security_alert_url: security_context
             .as_ref()
@@ -2113,6 +2139,7 @@ pub async fn create_worktree(
     let linear_context_clone = linear_context.clone();
     let sentry_context_clone = sentry_context.clone();
     let discussion_context_clone = discussion_context.clone();
+    let plane_context_clone = plane_context.clone();
     let worktree_origin_clone = worktree_origin.clone();
 
     // Spawn background thread for git operations
@@ -2656,6 +2683,19 @@ pub async fn create_worktree(
                 }
             }
 
+            // Write Plane work item context file if provided
+            if let Some(ctx) = &plane_context_clone {
+                match super::plane_issues::write_plane_work_item_context(
+                    &app_clone,
+                    &project_name,
+                    ctx,
+                    &worktree_id_clone,
+                ) {
+                    Ok(path) => log::trace!("Background: Plane context file written to {path:?}"),
+                    Err(e) => log::warn!("Background: Failed to write Plane context file: {e}"),
+                }
+            }
+
             // Write Sentry issue context file if provided
             if let Some(ctx) = &sentry_context_clone {
                 log::trace!(
@@ -2755,6 +2795,12 @@ pub async fn create_worktree(
                     linear_issue_identifier: linear_context_clone
                         .as_ref()
                         .map(|ctx| ctx.identifier.clone()),
+                    sentry_issue_short_id: sentry_context_clone
+                        .as_ref()
+                        .map(|ctx| ctx.short_id.clone()),
+                    plane_work_item_identifier: plane_context_clone
+                        .as_ref()
+                        .map(|ctx| ctx.item.identifier.clone()),
                     security_alert_number: security_context_clone.as_ref().map(|ctx| ctx.number),
                     security_alert_url: security_context_clone
                         .as_ref()
@@ -2995,6 +3041,8 @@ pub async fn fork_session_to_worktree(
         pr_url: source_worktree.pr_url.clone(),
         issue_number: source_worktree.issue_number,
         linear_issue_identifier: source_worktree.linear_issue_identifier.clone(),
+        sentry_issue_short_id: source_worktree.sentry_issue_short_id.clone(),
+        plane_work_item_identifier: source_worktree.plane_work_item_identifier.clone(),
         security_alert_number: source_worktree.security_alert_number,
         security_alert_url: source_worktree.security_alert_url.clone(),
         advisory_ghsa_id: source_worktree.advisory_ghsa_id.clone(),
@@ -3177,6 +3225,8 @@ pub async fn create_worktree_from_existing_branch(
         pr_url: None,
         issue_number: issue_context.as_ref().map(|ctx| ctx.number),
         linear_issue_identifier: linear_context.as_ref().map(|ctx| ctx.identifier.clone()),
+        sentry_issue_short_id: None,
+        plane_work_item_identifier: None,
         security_alert_number: security_context.as_ref().map(|ctx| ctx.number),
         security_alert_url: security_context
             .as_ref()
@@ -3580,6 +3630,8 @@ pub async fn create_worktree_from_existing_branch(
                     linear_issue_identifier: linear_context_clone
                         .as_ref()
                         .map(|ctx| ctx.identifier.clone()),
+                    sentry_issue_short_id: None,
+                    plane_work_item_identifier: None,
                     security_alert_number: security_context_clone.as_ref().map(|ctx| ctx.number),
                     security_alert_url: security_context_clone
                         .as_ref()
@@ -3828,6 +3880,8 @@ pub async fn checkout_pr(
         pr_url: pr_url.clone(),
         issue_number: None,
         linear_issue_identifier: None,
+        sentry_issue_short_id: None,
+        plane_work_item_identifier: None,
         security_alert_number: None,
         security_alert_url: None,
         advisory_ghsa_id: None,
@@ -4153,6 +4207,8 @@ pub async fn checkout_pr(
                     pr_url: pr_url_clone,
                     issue_number: None,
                     linear_issue_identifier: None,
+                    sentry_issue_short_id: None,
+                    plane_work_item_identifier: None,
                     security_alert_number: None,
                     security_alert_url: None,
                     advisory_ghsa_id: None,
@@ -4583,6 +4639,8 @@ pub async fn import_worktree(
         pr_url: None,
         issue_number: None,
         linear_issue_identifier: None,
+        sentry_issue_short_id: None,
+        plane_work_item_identifier: None,
         security_alert_number: None,
         security_alert_url: None,
         advisory_ghsa_id: None,
@@ -7940,6 +7998,20 @@ fn extract_json_object_from_text(text: &str) -> Result<String, String> {
     Err("No valid JSON object found in response".to_string())
 }
 
+/// Jean's structured-output args plus the user's extra Claude CLI args.
+fn claude_one_shot_args(
+    app: &AppHandle,
+    model: &str,
+    tools: &str,
+    schema: &str,
+) -> Result<Vec<String>, String> {
+    let mut args = build_claude_structured_output_args(model, tools, schema);
+    let extra =
+        crate::chat::extra_args::extra_args_for(app, &crate::chat::types::Backend::Claude, &args)?;
+    args.extend(extra);
+    Ok(args)
+}
+
 fn build_claude_structured_output_args(model: &str, tools: &str, schema: &str) -> Vec<String> {
     let tools = if tools == "none" { "" } else { tools };
     // A turn is one model round trip (parallel tool calls share it). Reviews
@@ -8889,6 +8961,7 @@ fn generate_pr_content_from_inputs(
             model_str,
             Some(PR_CONTENT_SCHEMA),
             Some(std::path::Path::new(repo_path)),
+            reasoning_effort,
         )?;
         let mut response: PrContentResponse = serde_json::from_str(&json_str)
             .map_err(|error| format!("Failed to parse Antigravity PR content: {error}"))?;
@@ -8919,11 +8992,7 @@ fn generate_pr_content_from_inputs(
     let mut cmd = crate::platform::cli_command(&cli_path.to_string_lossy(), None);
     crate::chat::claude::apply_custom_profile_settings(&mut cmd, custom_profile_name);
     crate::chat::claude::apply_custom_profile_env(&mut cmd, custom_profile_name);
-    cmd.args(build_claude_structured_output_args(
-        model_str,
-        "",
-        PR_CONTENT_SCHEMA,
-    ));
+    cmd.args(claude_one_shot_args(app, model_str, "", PR_CONTENT_SCHEMA)?);
 
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -9730,6 +9799,7 @@ fn generate_commit_message_once(
             model_str,
             Some(COMMIT_MESSAGE_SCHEMA),
             working_dir,
+            reasoning_effort,
         )?;
         return serde_json::from_str(&json_str)
             .map_err(|error| format!("Failed to parse Antigravity commit message: {error}"));
@@ -9756,11 +9826,12 @@ fn generate_commit_message_once(
     let mut cmd = crate::platform::cli_command(&cli_path.to_string_lossy(), None);
     crate::chat::claude::apply_custom_profile_settings(&mut cmd, custom_profile_name);
     crate::chat::claude::apply_custom_profile_env(&mut cmd, custom_profile_name);
-    cmd.args(build_claude_structured_output_args(
+    cmd.args(claude_one_shot_args(
+        app,
         model_str,
         "",
         COMMIT_MESSAGE_SCHEMA,
-    ));
+    )?);
 
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -10379,13 +10450,16 @@ fn execute_codex_review(
         working_dir
     );
 
+    let mut args = build_codex_review_args(actual_model, is_fast, &schema_file, working_dir);
+    // After `exec`, before Jean's flags.
+    crate::chat::extra_args::insert_extra_os_args(
+        app,
+        &crate::chat::types::Backend::Codex,
+        &mut args,
+        1,
+    )?;
     let mut cmd = crate::platform::cli_command(&cli_path.to_string_lossy(), working_dir);
-    cmd.args(build_codex_review_args(
-        actual_model,
-        is_fast,
-        &schema_file,
-        working_dir,
-    ));
+    cmd.args(args);
     cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -10561,6 +10635,7 @@ fn generate_review(
             model_str,
             Some(REVIEW_SCHEMA),
             review_working_dir,
+            reasoning_effort,
         )?;
         let response = serde_json::from_str(&json_str)
             .map_err(|error| format!("Failed to parse Antigravity review: {error}"))?;
@@ -10589,11 +10664,12 @@ fn generate_review(
     let mut cmd = crate::platform::cli_command(&cli_path.to_string_lossy(), None);
     crate::chat::claude::apply_custom_profile_settings(&mut cmd, custom_profile_name);
     crate::chat::claude::apply_custom_profile_env(&mut cmd, custom_profile_name);
-    cmd.args(build_claude_structured_output_args(
+    cmd.args(claude_one_shot_args(
+        app,
         model_str,
         REVIEW_CLAUDE_TOOLS,
         REVIEW_SCHEMA,
-    ));
+    )?);
 
     if let Some(dir) = review_working_dir {
         cmd.current_dir(dir);
@@ -12218,6 +12294,7 @@ fn generate_release_notes_content(
             model_str,
             Some(RELEASE_NOTES_SCHEMA),
             Some(std::path::Path::new(project_path)),
+            reasoning_effort,
         )?;
         let mut response: ReleaseNotesResponse = serde_json::from_str(&json_str)
             .map_err(|error| format!("Failed to parse Antigravity release notes: {error}"))?;
@@ -12250,11 +12327,12 @@ fn generate_release_notes_content(
     let mut cmd = crate::platform::cli_command(&cli_path.to_string_lossy(), None);
     crate::chat::claude::apply_custom_profile_settings(&mut cmd, custom_profile_name);
     crate::chat::claude::apply_custom_profile_env(&mut cmd, custom_profile_name);
-    cmd.args(build_claude_structured_output_args(
+    cmd.args(claude_one_shot_args(
+        app,
         model_str,
         "",
         RELEASE_NOTES_SCHEMA,
-    ));
+    )?);
 
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -13036,6 +13114,7 @@ pub async fn create_folder(
         worktrees_dir: None,
         linear_api_key: None,
         linear_team_id: None,
+        plane: None,
         sentry_auth_token: None,
         sentry_organization_slug: None,
         sentry_project_slug: None,
@@ -14494,7 +14573,7 @@ mod tests {
 
         assert_eq!(
             resolve_commit_message_model(Backend::Codex, Some("sonnet"), &preferences),
-            "gpt-6.1-sol"
+            "gpt-6.2-sol"
         );
     }
 
@@ -15828,6 +15907,7 @@ mod tests {
             worktrees_dir: None,
             linear_api_key: None,
             linear_team_id: None,
+            plane: None,
             sentry_auth_token: None,
             sentry_organization_slug: None,
             sentry_project_slug: None,
@@ -16012,6 +16092,7 @@ mod tests {
             worktrees_dir: None,
             linear_api_key: None,
             linear_team_id: None,
+            plane: None,
             sentry_auth_token: None,
             sentry_base_url: None,
             sentry_organization_slug: None,

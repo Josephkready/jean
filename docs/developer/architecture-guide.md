@@ -458,6 +458,13 @@ Additional systems (no dedicated docs yet):
 - **Agent integrations** - Jean MCP is a mandatory runtime service. Startup
   always enables the Jean MCP socket and repairs the supported CLI config
   entries. Legacy `jean_mcp_enabled: false` values are migrated to `true`.
+  These global entries carry only a `manual-dev`/`manual-prod` session label.
+  Native CLI sessions (terminal sessions with a `session_id`) get the real
+  session: the PTY sets `JEAN_SESSION_ID`, and the stdio helper uses it in place
+  of a manual label (`calling_session` in `jean_mcp_stdio.rs`). Codex does not
+  pass the parent env to MCP servers, so a native Codex terminal also gets
+  `-c mcp_servers.<name>.env.JEAN_MCP_SESSION=…` (`start_terminal`). Then
+  `get_current_context` and `create_worktree` work as in chat sessions (#981).
   Agent Browser is on by default through `agent_browser_enabled` (default
   `true`; a saved `false` stays off), Settings → MCP Servers → Agent Browser). When it is on, startup installs
   Agent Browser plus Chrome for Testing when they are missing and repairs its
@@ -645,7 +652,7 @@ Additional systems (no dedicated docs yet):
 - **Background Tasks** - Git/PR polling with focus-aware intervals (`src-tauri/src/background_tasks/`); Auto Fix (Mr. Robot) issue polling/planning/yolo handoff and scheduler active-hours window via `chrono` local time with midnight-crossing support (`jean-core/src/auto_fix/`). Scans list only issue numbers + labels; worktrees are never auto-deleted; closed/ineligible ones stop using capacity, get their queued or running plan-mode investigation stopped, and never go to yolo; failed starts/yolo runs give up after 3 attempts; GitHub rate limits defer the project 15 min. Runtime status (last scan, errors, failed issues) is in memory and exposed via `get_auto_fix_status` / `clear_auto_fix_failures`. See [Mr. Robot workspace](./mr-robot.md) for the canvas controls, preview, activity, and view separation.
 - **HTTP Server** - Tauri-free Axum server + WebSocket from `jean-core`; `src-server` provides the standalone Tokio adapter. See [server-architecture.md](./server-architecture.md).
 - **Diagnostics** - CPU/memory monitoring panel (`src-tauri/src/diagnostics/`)
-- **MCP** - Model Context Protocol server integration with per-project overrides (`src/services/mcp.ts`). First-party **Jean MCP** (`jean-core/src/jean_mcp_core.rs`) exposes project/worktree/session tools, usage + session model controls (`get_usage`, `set_session_model`), Run-command / panel-command dev environments (`get_run_environments`: running state, worktree/base session, startup command, ports, URL), plus the ship loop: `create_commit`, `push_worktree`, `detect_open_pr`, `link_worktree_pr`, `unlink_worktree_pr`, `create_pull_request`, `merge_pull_request`, `run_review` (thin wrappers over existing project commands). MCP `create_session` reuses an empty, idle chat session in the worktree before it creates another session; terminal, queued, running, closed, or previously used sessions are never reused. PR tools resolve repository paths from Jean's worktree ID; creation and linking persist the PR number and URL on the worktree. `request_secret` asks the user for a secret in a chat card (`SecretRequestCard.tsx`) without blocking: the tool returns at once, the card sends the value to `save_secret_request`, which writes it to an owner-only file under `<app_data>/secrets/` (`jean-core/src/chat/secrets.rs`, no encryption), and the chat gets only the file path as the next user message. The file name comes from the session and tool call ids, so the card can show (`secret_request_status`) and delete (`forget_secret_request`) it. The user picks the retention on the card: until forgotten (default, for periodic tasks) or 24 hours (`-24h` suffix, removed by the hourly sweep). A `<stem>.json` file beside each value holds its label and ids. `list_secrets` shows every saved secret in a chat card (`SecretListCard.tsx`) with Delete buttons (`delete_secret`); the agent gets labels only, never values or paths. Secrets are scoped to an owner (`ownerId` in the info file): `project:<id>` for worktree sessions, `agent:<id>` for an agent's chat, task sessions, and subagents (their `__agent_*__` worktrees are outside any project). `list_secrets` shows only that owner (the card can switch to all), and `get_secret(label)` returns the path of a saved secret of the same owner, so new sessions and scheduled tasks can reuse it. Scope is not a security wall: all agents run as the same OS user.
+- **MCP** - Model Context Protocol server integration with per-project overrides (`src/services/mcp.ts`). First-party **Jean MCP** (`jean-core/src/jean_mcp_core.rs`) exposes project/worktree/session tools, usage + session model controls (`get_usage`, `set_session_model`), Run-command / panel-command dev environments (`get_run_environments`: running state, worktree/base session, startup command, ports, URL), plus the ship loop: `create_commit`, `push_worktree`, `detect_open_pr`, `link_worktree_pr`, `unlink_worktree_pr`, `create_pull_request`, `merge_pull_request`, `run_review` (thin wrappers over existing project commands). MCP `create_session` reuses an empty, idle chat session in the worktree before it creates another session; terminal, queued, running, closed, or previously used sessions are never reused. PR tools resolve repository paths from Jean's worktree ID; creation and linking persist the PR number and URL on the worktree. `link_session_issue` loads a GitHub issue as a context of the given session (repository resolved from the session's worktree) and emits `contexts` cache invalidation so the chat shows it. The default global prompt ("Jean Links") tells agents to call these link tools after they open a PR or issue themselves. `request_secret` asks the user for a secret in a chat card (`SecretRequestCard.tsx`) without blocking: the tool returns at once, the card sends the value to `save_secret_request`, which writes it to an owner-only file under `<app_data>/secrets/` (`jean-core/src/chat/secrets.rs`, no encryption), and the chat gets only the file path as the next user message. The file name comes from the session and tool call ids, so the card can show (`secret_request_status`) and delete (`forget_secret_request`) it. The user picks the retention on the card: until forgotten (default, for periodic tasks) or 24 hours (`-24h` suffix, removed by the hourly sweep). A `<stem>.json` file beside each value holds its label and ids. `list_secrets` shows every saved secret in a chat card (`SecretListCard.tsx`) with Delete buttons (`delete_secret`); the agent gets labels only, never values or paths. Secrets are scoped to an owner (`ownerId` in the info file): `project:<id>` for worktree sessions, `agent:<id>` for an agent's chat and task sessions (their `__agent_*__` worktrees are outside any project). `list_secrets` shows only that owner (the card can switch to all), and `get_secret(label)` returns the path of a saved secret of the same owner, so new sessions and scheduled tasks can reuse it. Scope is not a security wall: all agents run as the same OS user.
 - **Model Catalog** - CDN-driven model lists and reasoning capabilities with bundled offline fallback ([model-catalog.md](./model-catalog.md))
 - **CLI Management** - Claude CLI, Codex CLI, Cursor CLI, OpenCode, PI, Command Code, Grok, Kimi Code, Antigravity, Muse, and gh CLI installation/versioning (backend-specific modules under `src-tauri/src/`)
 
@@ -654,7 +661,7 @@ Cursor-specific notes:
 - Cursor auth/status checks must use short timeouts; `cursor-agent status/about` can hang indefinitely
 - Cursor chat integration should use `cursor-agent --print --output-format stream-json` and parse structured NDJSON, not terminal text scraping
 - Native Windows does not provide Cursor's OS sandbox, so Jean uses Cursor's `--sandbox disabled` allowlist mode there; enable WSL and use the Linux CLI when OS-level sandboxing is required
-- Cursor only supports `--mode plan` and `--mode ask`; build/yolo omit `--mode` (defaults to full agent) and use `--sandbox disabled --force`
+- Cursor only supports `--mode plan` and `--mode ask`; build/yolo omit `--mode` (full agent). Build uses `--sandbox enabled` (no `--force`, errors if the sandbox is unavailable); yolo uses `--yolo --sandbox disabled --force`
 - Cursor `plan` runs synthesize an `EnterPlanMode` timeline item from Jean so the native plan banner/instructions survive streaming + JSONL reload
 - Cursor history repair should prefer complete message snapshots / repeated-prefix cleanup; avoid destructive suffix trimming during reload
 
@@ -684,8 +691,8 @@ MainWindow (Top-level orchestrator)
 ├── DevModeBanner (dev-only overlay)
 ├── TitleBar (Window controls + toolbar, Settings gear on desktop)
 ├── LeftSideBar (Collapsible, pixel-resizable)
-│   ├── SidebarTabs (Projects | Recent | Agents)
-│   └── ProjectsSidebar → ProjectTree → WorktreeList per project, or AgentsSidebar
+│   └── ProjectsSidebar: SidebarHeader, Inbox (Pinned / Needs you / Working),
+│       Projects (ServersList + ProjectTree), Snoozed shelf, SidebarFooter
 ├── MainWindowContent (Primary content area)
 │   ├── ChatWindow (when worktree selected — always shows chat view)
 │   │   ├── Chat view (CompactMessageList + ChatInput + ChatToolbar)
@@ -710,21 +717,6 @@ MainWindow (Top-level orchestrator)
     └── Toaster (Notifications)
 ```
 
-### Collapsed Sidebar Edge Preview
-
-On desktop pointer devices, `SidebarHoverPreview.tsx` temporarily renders
-`LeftSideBar` above the main content when the pointer rests on the left edge.
-This preview does not update `leftSidebarVisible`, so navigation inside it does
-not pin the sidebar or change persisted UI state. The normal sidebar toggle
-still updates `leftSidebarVisible`, converting the preview into the persistent,
-in-flow sidebar.
-
-The behavior is controlled by the persisted
-`sidebar_hover_open_enabled` preference, which defaults to `false` for both
-new installs and existing preference files that omit the field. Portaled
-sidebar menus and active drag operations hold the preview open until the
-interaction finishes.
-
 ### Canvas View
 
 **ProjectCanvasView** (`src/components/dashboard/ProjectCanvasView.tsx`) shows sessions across all worktrees in a project, grouped by worktree with section headers. Sessions are opened via `SessionChatModal` overlay.
@@ -735,6 +727,17 @@ Shared infrastructure in `src/components/chat/`:
 - `hooks/useCanvasKeyboardNav.ts` - Arrow key navigation with visual-position neighbor finding
 - `hooks/useCanvasShortcutEvents.ts` - Event handlers for plan/recap/approve shortcuts
 - `hooks/useCanvasStoreState.ts` - Store state subscriptions for card data
+
+### Magic prompts in new sessions
+
+A magic prompt or investigation that opens a NEW session follows the `default_new_session_kind` preference (the CMD+T default). Call `openMagicPromptInTerminal()` from `src/lib/magic-prompt-session.ts` before you create the chat session:
+
+- It returns `null` when the prompt stays in Jean Chat: the preference is `chat`, the execution mode has no native CLI equivalent (plan mode on a CLI other than Claude), or the CLI is not installed. Then continue with the chat path.
+- Otherwise it creates a native CLI terminal session, starts the PTY, and types the prompt into the CLI when the CLI turns on bracketed paste. The caller opens the returned session the same way it opens a chat session.
+- A plain `terminal` preference runs the magic prompt's own backend. A CLI backend preference runs that CLI.
+- The prompt is never a command-line argument, so it is not shell-parsed and is not saved in the resume arguments.
+
+Keep Jean Chat for runs that must work with no open client (backend-owned background investigations), and for flows that need Jean structured output or Jean plan approval.
 
 ### UI Primitives
 
@@ -761,7 +764,7 @@ src/
 │   ├── layout/            # MainWindow, MainWindowContent, sidebars, update modals
 │   ├── magic/             # MagicModal, LoadContextModal, ReleaseNotesDialog, UpdatePrDialog
 │   ├── onboarding/        # OnboardingDialog, FeatureTourDialog, JeanConfigWizard
-│   ├── open-in/           # OpenInButton, OpenInModal
+│   ├── open-in/           # OpenInSubmenu, ScriptsSubmenu, OpenInModal
 │   ├── preferences/       # PreferencesDialog, DiagnosticsPanel, settings panes (BackendsPane groups CLI backends)
 │   ├── projects/          # ProjectTree, WorktreeList, AddProjectDialog, ProjectSettingsDialog
 │   ├── shared/            # GhAuthError, GlabAuthError, LinearAuthError, WorkflowRunsModal
@@ -1070,13 +1073,13 @@ Claude runs normally use `cat input.jsonl | nohup claude --print --input-format 
 - Jean launches itself with `--jean-claude-host` via `spawn_detached_process_with_env` (`set -m; nohup`, own process group). The host owns the `claude` child, writes the initial prompt, keeps stdin open, and appends child stdout/stderr to the run JSONL. The run survives Jean quitting.
 - Socket: `<app_data>/r/c<sid8><run8>.sock`. Request `{"type":"steer","message":...}`; reply `{"ok":true}` or `{"ok":false,"error":...}`. `steer_claude_turn` returns the error and the frontend falls back to the queue.
 - Finish rule (pure `ClaudeHostState`): on `result`, close stdin (CLI exits) unless a steer was written that the CLI has not echoed yet. A safety net closes stdin 30 s after a `result` when a pending steer is never consumed.
-- Echo filter: with `--replay-user-messages` the CLI re-emits each consumed stdin message as `{"type":"user","isReplay":true,...}`. The host drops the first one (the initial prompt) and rewrites each later one as `{"type":"steered_user_message","text":...}`. No parser sees a replayed user line, so the prompt never shows twice. `parse_run_to_message` already maps `steered_user_message` to `ContentBlock::UserInput`.
-- Markers: the host writes `{"type":"jean_claude_host_start"}` first and `{"type":"jean_claude_host_exit","code":N}` last. `tail_claude_output` sees the start marker and then ends only at the exit marker (or on cancel / dead process), not at the first `result`. Usage is summed over all `result` lines. `steer_claude_turn` emits `chat:steered` when the host accepts the steer, so the prompt shows at once. The tailer emits `chat:steered` on `steered_user_message` only for steers that this Jean process did not announce (for example after a restart). The live position can be earlier than the history position, which is the consumption point.
+- Echo filter: with `--replay-user-messages` the CLI re-emits each consumed stdin message as `{"type":"user","isReplay":true,...}`. The host drops all of them. It writes `{"type":"steered_user_message","text":...}` itself when it accepts a steer, so a page reload or another web client sees the steer before the CLI consumes it. No parser sees a replayed user line, so the prompt never shows twice. `parse_run_to_message` already maps `steered_user_message` to `ContentBlock::UserInput`.
+- Markers: the host writes `{"type":"jean_claude_host_start"}` first and `{"type":"jean_claude_host_exit","code":N}` last. `tail_claude_output` sees the start marker and then ends only at the exit marker (or on cancel / dead process), not at the first `result`. Usage is summed over all `result` lines. `steer_claude_turn` emits `chat:steered` when the host accepts the steer, so the prompt shows at once. The tailer emits `chat:steered` on `steered_user_message` only for steers that this Jean process did not announce (for example after a restart). Live and history show the steer at the accept point. Runs from hosts started by older Jean builds still write it at the consumption point.
 - Recovery and cancel are unchanged: `run.pid` is the host PID, `recover_incomplete_runs` uses liveness + `type:"result"`, and `kill_process_tree` reaps the host process group (host + `claude` + MCP children).
 
 Known limitations:
 
-- A steer only lands at a tool boundary. A long tool call or a subagent Task call delays it. Nothing shows in the UI until the CLI consumes the steer.
+- A steer only lands at a tool boundary. A long tool call or a subagent Task call delays it. The UI shows it at once, but the model sees it only then.
 - A steer during a no-tool answer becomes a second turn in the same process (like the queue, but without a new run).
 - Model, execution mode, effort, and thinking cannot change for a steer. They apply from the next normal message.
 - Mid-turn injection is observed CLI behavior (tested with Claude Code 2.1.285+), not a documented contract. This is why the setting is off by default.

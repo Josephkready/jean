@@ -48,7 +48,6 @@ import {
 import { applySessionSettingToSession } from './session-setting-sync'
 import { saveQueuedMessageEdit } from './useQueuedPromptActions'
 import { CODEX_GOAL_TURN_PREFIX } from '../goal-utils'
-import { resolveMentions, type MentionCandidate } from '../agent-mentions'
 
 interface UseMessageSendingParams {
   activeSessionId: string | null | undefined
@@ -66,8 +65,6 @@ interface UseMessageSendingParams {
   enabledMcpServersRef: RefObject<string[]>
   selectedBackendRef: RefObject<CliBackend>
   selectedBackend: CliBackend
-  /** Agent chats: `@` mention candidates; undefined in project chats */
-  mentionCandidatesRef?: RefObject<MentionCandidate[] | undefined>
   preferences:
     | {
         custom_cli_profiles?: { name: string }[]
@@ -142,7 +139,6 @@ export function useMessageSending({
   enabledMcpServersRef,
   selectedBackendRef,
   selectedBackend,
-  mentionCandidatesRef,
   preferences,
   sendMessage,
   createSession,
@@ -375,10 +371,6 @@ export function useMessageSending({
       const files = getPendingFiles(activeSessionId ?? '')
       const skills = getPendingSkills(activeSessionId ?? '')
       const textFiles = getPendingTextFiles(activeSessionId ?? '')
-      const mentionCandidates = mentionCandidatesRef?.current
-      const mentions = mentionCandidates
-        ? resolveMentions(textMessage, mentionCandidates)
-        : []
 
       if (
         !textMessage &&
@@ -404,7 +396,6 @@ export function useMessageSending({
             pendingFiles: files,
             pendingSkills: skills,
             pendingTextFiles: textFiles,
-            ...(mentionCandidates ? { mentions } : {}),
           }
         )
         if (saved) {
@@ -691,7 +682,6 @@ export function useMessageSending({
         pendingFiles: files,
         pendingSkills: skills,
         pendingTextFiles: textFiles,
-        ...(mentions.length > 0 ? { mentions } : {}),
         model: selectedModelRef.current,
         provider: selectedProviderRef.current,
         executionMode: mode,
@@ -815,7 +805,6 @@ export function useMessageSending({
       refetchAuth,
       sendMessageNow,
       inputRef,
-      mentionCandidatesRef,
       selectedBackendRef,
       selectedProviderRef,
       executionModeRef,

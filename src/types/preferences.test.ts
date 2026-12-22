@@ -63,10 +63,6 @@ describe('magic prompt preference resolvers', () => {
     expect(defaultPreferences.font_weight).toBe('normal')
   })
 
-  it('keeps collapsed sidebar edge hover off by default', () => {
-    expect(defaultPreferences.sidebar_hover_open_enabled).toBe(false)
-  })
-
   it('uses Jean-managed Command Code CLI by default', () => {
     expect(defaultPreferences.commandcode_cli_source).toBe('jean')
   })
@@ -141,7 +137,7 @@ describe('magic prompt preference resolvers', () => {
 
   it('defaults Claude to Opus 5.5 and Codex/OpenCode to GPT 6.1 Sol', () => {
     expect(defaultPreferences.selected_model).toBe('claude-opus-5-5')
-    expect(defaultPreferences.selected_codex_model).toBe('gpt-6.1-sol')
+    expect(defaultPreferences.selected_codex_model).toBe('gpt-6.2-sol')
     expect(defaultPreferences.selected_opencode_model).toBe(
       'opencode/gpt-6.1-sol'
     )

@@ -236,12 +236,15 @@ export function WorktreeList({
       latestActivityByWorktreeId.set(worktree.id, worktree.created_at)
     }
     for (const worktree of readyWorktrees) {
-      const sessions = sessionsByWorktreeId.get(worktree.id)?.sessions ?? []
+      const sessionData = sessionsByWorktreeId.get(worktree.id)
       latestActivityByWorktreeId.set(
         worktree.id,
         getWorktreeLastActivity(
-          sessions,
-          worktree.created_at,
+          sessionData?.sessions ?? [],
+          Math.max(
+            worktree.created_at,
+            sessionData?.deleted_session_activity_at ?? 0
+          ),
           sendingSessionIds
         )
       )
@@ -512,7 +515,7 @@ export function WorktreeList({
 
   return (
     <div
-      className="ml-4 border-l border-border/20 py-0.5"
+      className="ml-7 border-l border-border/20 py-0.5"
       onPointerDown={event => event.stopPropagation()}
       onKeyDown={event => event.stopPropagation()}
       onDragOver={handleNativeDragOver}

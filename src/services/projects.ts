@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from 'react'
+import type { PlaneWorkItemDetail } from '@/types/plane'
 import {
   useQuery,
   useMutation,
@@ -890,6 +891,7 @@ export function useCreateWorktree() {
       linearContext,
       sentryContext,
       discussionContext,
+      planeContext,
       customName,
       origin,
       background: _background,
@@ -964,6 +966,8 @@ export function useCreateWorktree() {
       }
       /** GitHub discussion context to attach to the new worktree */
       discussionContext?: DiscussionContext
+      /** Plane work item (with comments) to attach to the new worktree */
+      planeContext?: PlaneWorkItemDetail
       /** Custom worktree name (used when retrying after path conflict) */
       customName?: string
       /** Origin/category for the worktree */
@@ -996,6 +1000,7 @@ export function useCreateWorktree() {
         linearContext,
         sentryContext,
         discussionContext,
+        planeContext,
         customName,
         origin,
         autoOpenInJean: !_background,
@@ -2614,8 +2619,6 @@ export function useTerminalListeningPorts(enabled: boolean) {
  * Hook to commit changes in a worktree
  */
 export function useCommitChanges() {
-  const queryClient = useQueryClient()
-
   return useMutation({
     mutationFn: async ({
       worktreeId,
@@ -2639,16 +2642,15 @@ export function useCommitChanges() {
       logger.info('Changes committed successfully', { commitHash })
       return commitHash
     },
-    onSuccess: (commitHash, { worktreeId }) => {
+    onSuccess: commitHash => {
       const shortHash = commitHash.slice(0, 7)
       toast.success(`Changes committed`, { description: shortHash })
       // Refresh git status after commit (dynamic import avoids circular dep
-      // with git-status → projects)
+      // with git-status → projects). Do not invalidate the git-status query:
+      // its queryFn returns null, which shows the stale cached values until
+      // the next status event.
       void import('@/services/git-status').then(
-        ({ gitStatusQueryKeys, triggerImmediateGitPoll }) => {
-          queryClient.invalidateQueries({
-            queryKey: gitStatusQueryKeys.worktree(worktreeId),
-          })
+        ({ triggerImmediateGitPoll }) => {
           void triggerImmediateGitPoll()
         }
       )
