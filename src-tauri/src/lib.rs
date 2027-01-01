@@ -29,6 +29,22 @@ async fn dispatch_core_command(
     .await
 }
 
+#[tauri::command]
+async fn list_herdr_sessions(
+    runtime: State<'_, CoreRuntime>,
+) -> Result<jean_core::herdr::HerdrSessionsResponse, String> {
+    jean_core::herdr::list_herdr_sessions(runtime.0.clone()).await
+}
+
+#[tauri::command]
+async fn read_herdr_session(
+    runtime: State<'_, CoreRuntime>,
+    session_id: String,
+    cwd: String,
+) -> Result<jean_core::herdr::HerdrTranscriptResponse, String> {
+    jean_core::herdr::read_herdr_session(runtime.0.clone(), session_id, cwd).await
+}
+
 fn should_run_server() -> bool {
     const SERVER_ARGS: &[&str] = &[
         "--headless",
@@ -429,6 +445,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             traffic_lights::set_traffic_light_zoom,
             dispatch_core_command,
+            list_herdr_sessions,
+            read_herdr_session,
             desktop_commands::set_window_vibrancy,
             desktop_commands::send_native_notification,
             desktop_commands::read_clipboard_image,

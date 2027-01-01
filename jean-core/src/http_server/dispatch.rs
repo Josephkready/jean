@@ -4418,6 +4418,21 @@ pub async fn dispatch_command(
         }
 
         // =====================================================================
+        // Herdr sessions
+        // =====================================================================
+        "list_herdr_sessions" => {
+            let result = crate::herdr::list_herdr_sessions(app.clone()).await?;
+            to_value(result)
+        }
+        "read_herdr_session" => {
+            let parsed = parse_read_herdr_session_args(&args)?;
+            let result =
+                crate::herdr::read_herdr_session(app.clone(), parsed.session_id, parsed.cwd)
+                    .await?;
+            to_value(result)
+        }
+
+        // =====================================================================
         // Unknown command
         // =====================================================================
         muse_command if MUSE_CLI_COMMANDS.contains(&muse_command) => {
@@ -4612,6 +4627,18 @@ fn field_nullable_option<T: serde::de::DeserializeOwned>(
             .map(|value| Some(Some(value)))
             .map_err(|e| format!("Invalid field '{field_name}': {e}")),
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ReadHerdrSessionArgs {
+    session_id: String,
+    cwd: String,
+}
+
+fn parse_read_herdr_session_args(args: &Value) -> Result<ReadHerdrSessionArgs, String> {
+    let session_id: String = field(args, "sessionId", "session_id")?;
+    let cwd: String = from_field(args, "cwd")?;
+    Ok(ReadHerdrSessionArgs { session_id, cwd })
 }
 
 #[cfg(test)]
@@ -4950,6 +4977,55 @@ mod tests {
                 worktree_path: "/tmp/b".to_string(),
                 terminal: None,
             }
+        );
+    }
+
+    #[test]
+    fn parse_read_herdr_session_args_accepts_camel_and_snake_case() {
+        assert_eq!(
+            parse_read_herdr_session_args(&json!({
+                "sessionId": "11111111-1111-4111-8111-111111111111",
+                "cwd": "/tmp/demo"
+            }))
+            .unwrap(),
+            ReadHerdrSessionArgs {
+                session_id: "11111111-1111-4111-8111-111111111111".to_string(),
+                cwd: "/tmp/demo".to_string(),
+            }
+        );
+        assert_eq!(
+            parse_read_herdr_session_args(&json!({
+                "session_id": "22222222-2222-4222-8222-222222222222",
+                "cwd": "/tmp/demo2"
+            }))
+            .unwrap(),
+            ReadHerdrSessionArgs {
+                session_id: "22222222-2222-4222-8222-222222222222".to_string(),
+                cwd: "/tmp/demo2".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn dispatch_read_herdr_session_rejects_non_uuid_session_id() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let app =
+            crate::RuntimeContext::new(temp.path().join("data"), temp.path().join("resources"))
+                .unwrap();
+        let err = rt
+            .block_on(dispatch_command(
+                &app,
+                "read_herdr_session",
+                json!({
+                    "sessionId": "../../etc/passwd",
+                    "cwd": "/tmp/demo"
+                }),
+            ))
+            .unwrap_err();
+        assert!(
+            err.contains("Invalid herdr session ID"),
+            "unexpected error: {err}"
         );
     }
 }

@@ -4,6 +4,8 @@ import { Input } from '@/components/ui/input'
 import { Loader2 } from '@/components/icons/reicon'
 import { toast } from 'sonner'
 import { usePreferences, usePatchPreferences } from '@/services/preferences'
+import { useQueryClient } from '@tanstack/react-query'
+import { herdrQueryKeys } from '@/services/herdr'
 import { testSentryAuthToken } from '@/services/sentry'
 import { SettingsSection } from '../SettingsSection'
 import { InlineField } from '../InlineField'
@@ -12,6 +14,14 @@ import { PlaneSettingsForm } from '@/components/shared/PlaneSettingsForm'
 export const IntegrationsPane: React.FC = () => {
   const { data: preferences } = usePreferences()
   const patchPreferences = usePatchPreferences()
+  const queryClient = useQueryClient()
+
+  const [localHerdrCliPath, setLocalHerdrCliPath] = useState<string | null>(
+    null
+  )
+  const [localHerdrHideDays, setLocalHerdrHideDays] = useState<string | null>(
+    null
+  )
 
   const [localLinearApiKey, setLocalLinearApiKey] = useState<string | null>(
     null
@@ -91,6 +101,45 @@ export const IntegrationsPane: React.FC = () => {
       { sentry_auth_token: null },
       { onSuccess: () => setLocalSentryAuthToken(null) }
     )
+  }
+
+  const currentHerdrCliPath = preferences?.herdr_cli_path ?? ''
+  const displayedHerdrCliPath = localHerdrCliPath ?? currentHerdrCliPath
+  const herdrCliPathChanged =
+    localHerdrCliPath !== null && localHerdrCliPath !== currentHerdrCliPath
+
+  const currentHerdrHideDays = String(preferences?.herdr_hide_closed_days ?? 7)
+  const displayedHerdrHideDays = localHerdrHideDays ?? currentHerdrHideDays
+  const parsedHerdrHideDays = Number.parseInt(displayedHerdrHideDays, 10)
+  const herdrHideDaysValid =
+    displayedHerdrHideDays.trim() !== '' &&
+    Number.isFinite(parsedHerdrHideDays) &&
+    parsedHerdrHideDays >= 0 &&
+    parsedHerdrHideDays <= 365
+  const herdrHideDaysChanged =
+    localHerdrHideDays !== null &&
+    herdrHideDaysValid &&
+    String(parsedHerdrHideDays) !== currentHerdrHideDays
+
+  const handleSaveHerdrSettings = () => {
+    const patch: {
+      herdr_cli_path?: string | null
+      herdr_hide_closed_days?: number
+    } = {}
+    if (herdrCliPathChanged) {
+      patch.herdr_cli_path = displayedHerdrCliPath.trim() || null
+    }
+    if (herdrHideDaysChanged) {
+      patch.herdr_hide_closed_days = parsedHerdrHideDays
+    }
+    if (Object.keys(patch).length === 0) return
+    patchPreferences.mutate(patch, {
+      onSuccess: () => {
+        setLocalHerdrCliPath(null)
+        setLocalHerdrHideDays(null)
+        void queryClient.invalidateQueries({ queryKey: herdrQueryKeys.all })
+      },
+    })
   }
 
   return (
@@ -245,6 +294,80 @@ export const IntegrationsPane: React.FC = () => {
                 disabled={patchPreferences.isPending}
               >
                 Remove
+              </Button>
+            )}
+          </div>
+        </InlineField>
+      </SettingsSection>
+      <SettingsSection title="Herdr" anchorId="pref-integrations-section-herdr">
+        <InlineField
+          layout="stacked"
+          label="Hide closed panes after (days)"
+          description="Closed herdr Claude panes stay visible in the sidebar for this many days so you can still read their transcripts. Set to 0 to hide closed panes immediately."
+        >
+          <div className="flex items-center gap-2">
+            <Input
+              type="number"
+              min={0}
+              max={365}
+              value={displayedHerdrHideDays}
+              onChange={event => setLocalHerdrHideDays(event.target.value)}
+              className="w-28 text-base md:text-sm font-mono"
+              aria-label="Hide closed herdr panes after days"
+            />
+            <span className="text-xs text-muted-foreground">days</span>
+          </div>
+        </InlineField>
+        <InlineField
+          layout="stacked"
+          label="Herdr binary path (optional)"
+          description="Leave blank to find herdr on PATH. Set an explicit path to override the binary Jean calls."
+        >
+          <div className="flex items-center gap-2">
+            <Input
+              type="text"
+              placeholder="herdr (from PATH)"
+              value={displayedHerdrCliPath}
+              onChange={event => setLocalHerdrCliPath(event.target.value)}
+              className="flex-1 text-base md:text-sm font-mono"
+              aria-label="Herdr binary path"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              onClick={handleSaveHerdrSettings}
+              disabled={
+                (!herdrCliPathChanged && !herdrHideDaysChanged) ||
+                !herdrHideDaysValid ||
+                patchPreferences.isPending
+              }
+            >
+              {patchPreferences.isPending && (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              )}
+              Save
+            </Button>
+            {currentHerdrCliPath && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  patchPreferences.mutate(
+                    { herdr_cli_path: null },
+                    {
+                      onSuccess: () => {
+                        setLocalHerdrCliPath(null)
+                        void queryClient.invalidateQueries({
+                          queryKey: herdrQueryKeys.all,
+                        })
+                      },
+                    }
+                  )
+                }
+                disabled={patchPreferences.isPending}
+              >
+                Reset path
               </Button>
             )}
           </div>

@@ -56,6 +56,7 @@ mod devin_cli;
 mod gh_cli;
 mod glab_cli;
 mod grok_cli;
+pub mod herdr;
 pub mod http_server;
 pub mod jean_mcp_config;
 pub mod jean_mcp_core;
@@ -484,6 +485,16 @@ pub struct AppPreferences {
     /// server uses the same value. Jean MCP is unrelated and stays enabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_default_host: Option<String>,
+    /// Optional custom path to the `herdr` CLI binary. Unset searches PATH.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub herdr_cli_path: Option<String>,
+    /// Days to keep closed herdr panes visible in the sidebar (0 hides immediately).
+    #[serde(default = "default_herdr_hide_closed_days")]
+    pub herdr_hide_closed_days: u32,
+}
+
+fn default_herdr_hide_closed_days() -> u32 {
+    crate::herdr::DEFAULT_HERDR_HIDE_CLOSED_DAYS
 }
 
 fn default_finished_session_animation_enabled() -> bool {
@@ -3845,6 +3856,8 @@ impl Default for AppPreferences {
             commandcode_max_turns: default_commandcode_max_turns(),
             agent_browser_enabled: default_agent_browser_enabled(),
             browser_default_host: None,
+            herdr_cli_path: None,
+            herdr_hide_closed_days: default_herdr_hide_closed_days(),
         }
     }
 }
