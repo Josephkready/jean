@@ -8,6 +8,7 @@ import {
 } from 'react'
 import { cn } from '@/lib/utils'
 import { useChatStore } from '@/store/chat-store'
+import { useHerdrStore } from '@/store/herdr-store'
 import { useProjectsStore } from '@/store/projects-store'
 import { useProjects } from '@/services/projects'
 import { useUIStore } from '@/store/ui-store'
@@ -26,6 +27,12 @@ import { ServerOfflineView, useUnreachableServer } from './ServerOfflineView'
 const ChatWindow = lazyWithPreload(() =>
   import('@/components/chat/ChatWindow').then(mod => ({
     default: mod.ChatWindow,
+  }))
+)
+
+const HerdrTranscriptView = lazyWithPreload(() =>
+  import('@/components/chat/HerdrTranscriptView').then(mod => ({
+    default: mod.HerdrTranscriptView,
   }))
 )
 
@@ -89,9 +96,16 @@ export const MainWindowContent = memo(function MainWindowContent({
 }: MainWindowContentProps) {
   const activeWorktreePath = useChatStore(state => state.activeWorktreePath)
   const activeWorktreeId = useChatStore(state => state.activeWorktreeId)
+  const activeHerdrSession = useHerdrStore(state => state.activeHerdrSession)
   const isMobile = useIsMobile()
 
   const selectedProjectId = useProjectsStore(state => state.selectedProjectId)
+
+  useEffect(() => {
+    if (activeWorktreePath || selectedProjectId) {
+      useHerdrStore.getState().clearActiveHerdrSession()
+    }
+  }, [activeWorktreePath, selectedProjectId])
   const setAddProjectDialogOpen = useProjectsStore(
     state => state.setAddProjectDialogOpen
   )
@@ -111,7 +125,11 @@ export const MainWindowContent = memo(function MainWindowContent({
 
   const realProjects = projects.filter(p => !isFolder(p))
 
-  const showWelcome = !activeWorktreePath && !selectedProjectId && !children
+  const showWelcome =
+    !activeWorktreePath &&
+    !selectedProjectId &&
+    !activeHerdrSession &&
+    !children
   const shouldCheckBackends = backendCheckReady && showWelcome
   const { installedBackends, isLoading: backendsLoading } =
     useInstalledBackends({
@@ -268,6 +286,22 @@ export const MainWindowContent = memo(function MainWindowContent({
               <ChatWindow />
             </Suspense>
           </div>
+        </div>
+      ) : activeHerdrSession ? (
+        <div
+          ref={isMobile ? sidebarSwipeContainerRef : undefined}
+          className="relative h-full w-full"
+          data-testid="mobile-swipe-herdr-chat"
+        >
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+                Loading transcript…
+              </div>
+            }
+          >
+            <HerdrTranscriptView session={activeHerdrSession} />
+          </Suspense>
         </div>
       ) : (
         <div

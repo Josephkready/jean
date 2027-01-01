@@ -45,6 +45,7 @@ const uiState = {
  */
 export const defaultResponses: Record<string, unknown> = {
   get_acp_permission_requests: [],
+  list_herdr_sessions: { installed: false, available: false, sessions: [] },
   // Projects
   list_projects: [project],
   list_worktrees: [worktree1, worktree2],

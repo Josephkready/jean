@@ -33,6 +33,7 @@ import { SidebarFooter } from './SidebarFooter'
 import { SidebarEmptySpaceMenu } from './SidebarEmptySpaceMenu'
 import { suppressSidebarChromeContextMenu } from './sidebar-context-menu'
 import { RecentWorktreesList } from './RecentWorktreesList'
+import { HerdrSessionsSection } from './herdr/HerdrSessionsSection'
 import { ServersList } from './servers/ServersList'
 import {
   jeansWithoutLocalEntry,
@@ -187,6 +188,7 @@ export function ProjectsSidebar() {
         }
       />
       <RecentWorktreesList projects={visibleProjects}>
+        <HerdrSessionsSection />
         <section aria-label="Projects" className="flex flex-1 flex-col">
           {showServerMenu && (
             <div className="px-1.5 pb-1">

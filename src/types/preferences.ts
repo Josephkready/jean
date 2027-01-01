@@ -1529,6 +1529,10 @@ export interface AppPreferences {
    * every attached client — including remote sessions — uses this value.
    */
   browser_default_host?: string | null
+  /** Optional custom path to the `herdr` CLI binary. Null/blank searches PATH. */
+  herdr_cli_path?: string | null
+  /** Days to keep closed herdr panes visible in the sidebar (0 hides immediately). */
+  herdr_hide_closed_days?: number
 }
 
 export type TerminalBackgroundMode = 'auto' | 'light' | 'dark' | 'custom'
@@ -2987,4 +2991,6 @@ export const defaultPreferences: AppPreferences = {
   commandcode_max_turns: 30,
   agent_browser_enabled: true, // Default: on
   browser_default_host: null, // Unset: tabs and port buttons use localhost
+  herdr_cli_path: null, // Unset: search PATH for herdr
+  herdr_hide_closed_days: 7, // Hide closed herdr panes after 7 days
 }

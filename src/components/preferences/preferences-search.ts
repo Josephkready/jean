@@ -1019,6 +1019,23 @@ const sectionEntries: PreferenceSearchEntry[] = [
     fallbackAnchorId: 'pref-pane-integrations',
   },
   {
+    id: 'integrations-herdr',
+    pane: 'integrations',
+    paneTitle: 'Integrations',
+    type: 'section',
+    title: 'Herdr',
+    sectionTitle: 'Integrations',
+    keywords: [
+      'herdr',
+      'herdr binary',
+      'closed panes',
+      'claude panes',
+      'transcript',
+    ],
+    anchorId: 'pref-integrations-section-herdr',
+    fallbackAnchorId: 'pref-pane-integrations',
+  },
+  {
     id: 'experimental-developer-tools',
     pane: 'general',
     paneTitle: 'General',
