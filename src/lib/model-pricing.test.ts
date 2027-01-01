@@ -30,6 +30,10 @@ describe('findModelPrice', () => {
     ['claude-opus-4.5', 5],
     ['claude-opus-5', 5],
     ['claude-opus-5-5', 4],
+    ['claude-opus-5-6', 4],
+    ['claude-sonnet-5-6', 2],
+    ['claude-haiku-5-5', 0.1],
+    ['claude-fable-5-2', 8],
     ['openai/gpt-5.3-codex', 1.75],
     ['gpt-5.4-mini', 0.75],
     ['GPT-5.5', 5],
@@ -37,6 +41,21 @@ describe('findModelPrice', () => {
     ['grok-4.7', 2],
   ])('prices %s at $%s input', (model, input) => {
     expect(findModelPrice(model)?.input).toBe(input)
+  })
+
+  it('returns full token prices for Opus 5.6 and Sonnet 5.6', () => {
+    expect(findModelPrice('claude-opus-5-6')).toEqual({
+      input: 4,
+      output: 20,
+      cacheRead: 0.2,
+      cacheWrite: 5,
+    })
+    expect(findModelPrice('claude-sonnet-5-6')).toEqual({
+      input: 2,
+      output: 10,
+      cacheRead: 0.1,
+      cacheWrite: 2.5,
+    })
   })
 
   it.each([

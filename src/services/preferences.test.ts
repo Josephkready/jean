@@ -128,6 +128,8 @@ describe('model option helpers', () => {
 
   it('offers Claude 1M variants alongside standard context models', () => {
     expect(modelOptions.map(option => option.value)).toEqual([
+      'claude-opus-5-6',
+      'claude-sonnet-5-6',
       'claude-opus-5-5',
       'claude-sonnet-5-5',
       'claude-haiku-5-5',
@@ -151,8 +153,10 @@ describe('model option helpers', () => {
     expect(normalizeClaudeModel('claude-fable-5-1')).toBe('claude-fable-5-1')
     expect(normalizeClaudeModel('sonnet')).toBe('claude-sonnet-5')
     expect(normalizeClaudeModel('claude-fable-5')).toBe('claude-fable-5')
+    expect(normalizeClaudeModel('claude-opus-5-6')).toBe('claude-opus-5-6')
     expect(normalizeClaudeModel('claude-opus-5-5')).toBe('claude-opus-5-5')
     expect(normalizeClaudeModel('claude-opus-5')).toBe('claude-opus-5')
+    expect(normalizeClaudeModel('claude-sonnet-5-6')).toBe('claude-sonnet-5-6')
     expect(normalizeClaudeModel('claude-sonnet-5-5')).toBe('claude-sonnet-5-5')
     expect(normalizeClaudeModel('claude-sonnet-5')).toBe('claude-sonnet-5')
     expect(normalizeClaudeModel('claude-haiku-5-5')).toBe('claude-haiku-5-5')

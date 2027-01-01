@@ -296,7 +296,9 @@ describe('magic prompt preference resolvers', () => {
 
 describe('toProviderAliasModel', () => {
   it('maps full Claude ids to their provider alias', () => {
+    expect(toProviderAliasModel('claude-opus-5-6')).toBe('opus')
     expect(toProviderAliasModel('claude-opus-5-5')).toBe('opus')
+    expect(toProviderAliasModel('claude-sonnet-5-6')).toBe('sonnet')
     expect(toProviderAliasModel('claude-sonnet-4-6[1m]')).toBe('sonnet')
     expect(toProviderAliasModel('claude-haiku-4-5-20251001')).toBe('haiku')
   })
@@ -310,8 +312,8 @@ describe('toProviderAliasModel', () => {
 
 describe('fromProviderAliasModel', () => {
   it('maps a provider alias to the newest first-party id of its family', () => {
-    expect(fromProviderAliasModel('opus')).toBe('claude-opus-5-5')
-    expect(fromProviderAliasModel('sonnet')).toBe('claude-sonnet-5-5')
+    expect(fromProviderAliasModel('opus')).toBe('claude-opus-5-6')
+    expect(fromProviderAliasModel('sonnet')).toBe('claude-sonnet-5-6')
   })
 
   it('keeps aliases in the model list, full ids, and other models', () => {
