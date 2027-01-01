@@ -69,7 +69,7 @@ const inventedSessions: HerdrSession[] = [
 describe('herdr-utils', () => {
   it('groups sessions by workspace and orders both workspaces and rows newest-first', () => {
     const groups = groupHerdrSessionsByWorkspace(inventedSessions)
-    expect(groups.map(g => g.workspaceId)).toEqual(['w2', 'w1'])
+    expect(groups.map(g => g.key)).toEqual(['w2', 'w1'])
     expect(groups[0]?.label).toBe('Frontend')
     expect(groups[1]?.label).toBe('Backend')
     expect(groups[1]?.sessions.map(s => s.sessionId)).toEqual([

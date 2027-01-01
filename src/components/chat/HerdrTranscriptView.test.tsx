@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
-import { render, screen } from '@/test/test-utils'
+import { fireEvent, render, screen } from '@/test/test-utils'
 import { HerdrTranscriptView } from './HerdrTranscriptView'
 import { useHerdrStore } from '@/store/herdr-store'
 import { useUIStore } from '@/store/ui-store'
@@ -15,8 +15,12 @@ vi.mock('@/hooks/use-mobile', () => ({
   useIsMobile: () => mocks.isMobile,
 }))
 
+// The session list query is separate so `mocks.invoke` only sees transcript reads.
 vi.mock('@/lib/transport', () => ({
-  invoke: (...args: unknown[]) => mocks.invoke(...args),
+  invoke: (command: string, ...args: unknown[]) =>
+    command === 'list_herdr_sessions'
+      ? Promise.resolve({ installed: true, available: true, sessions: [] })
+      : mocks.invoke(command, ...args),
 }))
 
 vi.mock('./MessageList', () => ({
@@ -68,6 +72,7 @@ describe('HerdrTranscriptView', () => {
       cwd: sampleSession.cwd,
       lastActivityAt: sampleSession.lastActivityAt,
       transcriptFound: true,
+      truncated: false,
       messages: [
         {
           id: 'u1',
@@ -113,6 +118,7 @@ describe('HerdrTranscriptView', () => {
       cwd: sampleSession.cwd,
       lastActivityAt: 0,
       transcriptFound: false,
+      truncated: false,
       messages: [],
     } satisfies HerdrTranscriptResponse)
 
@@ -139,6 +145,7 @@ describe('HerdrTranscriptView', () => {
       cwd: sampleSession.cwd,
       lastActivityAt: sampleSession.lastActivityAt,
       transcriptFound: true,
+      truncated: false,
       messages: [
         {
           id: 'u1',
@@ -163,6 +170,7 @@ describe('HerdrTranscriptView', () => {
       cwd: sampleSession.cwd,
       lastActivityAt: 0,
       transcriptFound: false,
+      truncated: false,
       messages: [],
     } satisfies HerdrTranscriptResponse)
 
@@ -173,5 +181,59 @@ describe('HerdrTranscriptView', () => {
 
     expect(useHerdrStore.getState().activeHerdrSession).toBeNull()
     expect(useUIStore.getState().leftSidebarVisible).toBe(true)
+  })
+
+  const transcript = (ids: string[], truncated = false) =>
+    ({
+      sessionId: sampleSession.sessionId,
+      cwd: sampleSession.cwd,
+      lastActivityAt: sampleSession.lastActivityAt,
+      transcriptFound: true,
+      truncated,
+      messages: ids.map(id => ({
+        id,
+        session_id: sampleSession.sessionId,
+        role: 'user' as const,
+        content: id,
+        timestamp: sampleSession.lastActivityAt,
+        tool_calls: [],
+      })),
+    }) satisfies HerdrTranscriptResponse
+
+  it('says when older messages are not shown', async () => {
+    mocks.invoke.mockResolvedValue(transcript(['latest'], true))
+    render(<HerdrTranscriptView session={sampleSession} />)
+    expect(
+      await screen.findByText('Older messages are not shown')
+    ).toBeInTheDocument()
+  })
+
+  it('follows new messages only when the reader is near the bottom', async () => {
+    const user = userEvent.setup()
+    mocks.invoke.mockResolvedValueOnce(transcript(['one']))
+    render(<HerdrTranscriptView session={sampleSession} />)
+    const el = screen.getByTestId('herdr-transcript-scroll')
+    Object.defineProperty(el, 'scrollHeight', { value: 1000 })
+    Object.defineProperty(el, 'clientHeight', { value: 100 })
+    await screen.findByText('one')
+
+    const refresh = async (ids: string[]) => {
+      mocks.invoke.mockResolvedValueOnce(transcript(ids))
+      await user.click(
+        screen.getByRole('button', { name: 'Refresh transcript' })
+      )
+      await screen.findByText(ids.at(-1) as string)
+    }
+
+    el.scrollTop = 200
+    fireEvent.scroll(el)
+    // Same length, as when the 200-message cap is reached.
+    await refresh(['two'])
+    expect(el.scrollTop).toBe(200)
+
+    el.scrollTop = 880
+    fireEvent.scroll(el)
+    await refresh(['three'])
+    expect(el.scrollTop).toBe(1000)
   })
 })

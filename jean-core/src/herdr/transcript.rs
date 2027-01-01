@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -15,6 +15,44 @@ use crate::chat::types::{
 /// Claude Code truncates encoded project folder names longer than this and
 /// appends a hash of the full path.
 const CLAUDE_PROJECT_DIR_MAX_LEN: usize = 200;
+
+/// Only the end of a transcript is read; real ones exceed 100 MB.
+const TRANSCRIPT_TAIL_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Most recent messages returned to the client.
+const TRANSCRIPT_MAX_MESSAGES: usize = 200;
+
+/// Per-string cap for tool outputs and tool input values.
+const TOOL_FIELD_MAX_BYTES: usize = 16 * 1024;
+
+/// Per-block cap for user text, assistant text and thinking.
+const TEXT_BLOCK_MAX_BYTES: usize = 64 * 1024;
+
+const TRUNCATION_MARKER: &str = "\n[... truncated]";
+
+fn truncate_field(mut text: String, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    text.push_str(TRUNCATION_MARKER);
+    text
+}
+
+fn truncate_strings(value: &mut Value) {
+    match value {
+        Value::String(text) => {
+            *text = truncate_field(std::mem::take(text), TOOL_FIELD_MAX_BYTES);
+        }
+        Value::Array(items) => items.iter_mut().for_each(truncate_strings),
+        Value::Object(map) => map.values_mut().for_each(truncate_strings),
+        _ => {}
+    }
+}
 
 /// Strict canonical UUID validation (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`).
 ///
@@ -178,19 +216,18 @@ pub fn file_mtime_secs(path: &Path) -> u64 {
 }
 
 pub fn parse_iso8601_secs(s: &str) -> Option<u64> {
-    use std::num::ParseIntError;
-    fn part(s: &str, a: usize, b: usize) -> Result<i64, ParseIntError> {
-        s[a..b].parse::<i64>()
+    fn part(s: &str, a: usize, b: usize) -> Option<i64> {
+        s.get(a..b)?.parse::<i64>().ok()
     }
     if s.len() < 19 {
         return None;
     }
-    let year = part(s, 0, 4).ok()?;
-    let month = part(s, 5, 7).ok()?;
-    let day = part(s, 8, 10).ok()?;
-    let hour = part(s, 11, 13).ok()?;
-    let minute = part(s, 14, 16).ok()?;
-    let second = part(s, 17, 19).ok()?;
+    let year = part(s, 0, 4)?;
+    let month = part(s, 5, 7)?;
+    let day = part(s, 8, 10)?;
+    let hour = part(s, 11, 13)?;
+    let minute = part(s, 14, 16)?;
+    let second = part(s, 17, 19)?;
     if !(1..=12).contains(&month)
         || !(1..=31).contains(&day)
         || !(0..=23).contains(&hour)
@@ -315,6 +352,7 @@ fn extract_usage(message_obj: &Value) -> Option<UsageData> {
 fn attach_tool_result(
     pending: &mut Option<PendingAssistant>,
     messages: &mut [ChatMessage],
+    tool_index: &HashMap<String, (usize, usize)>,
     tool_id: &str,
     output: String,
     is_error: bool,
@@ -334,13 +372,13 @@ fn attach_tool_result(
             return;
         }
     }
-    for msg in messages.iter_mut().rev() {
-        if msg.role == MessageRole::Assistant {
-            if let Some(tc) = msg.tool_calls.iter_mut().find(|t| t.id == tool_id) {
-                tc.output = Some(output);
-                tc.is_error = is_error.then_some(true);
-                return;
-            }
+    if let Some(&(msg_idx, tc_idx)) = tool_index.get(tool_id) {
+        if let Some(tc) = messages
+            .get_mut(msg_idx)
+            .and_then(|msg| msg.tool_calls.get_mut(tc_idx))
+        {
+            tc.output = Some(output);
+            tc.is_error = is_error.then_some(true);
         }
     }
 }
@@ -356,6 +394,8 @@ where
     let mut pending_assistant: Option<PendingAssistant> = None;
     let mut last_timestamp: u64 = 0;
     let mut seq: usize = 0;
+    let mut tool_index: HashMap<String, (usize, usize)> = HashMap::new();
+    let mut skipped_lines: usize = 0;
 
     let flush_assistant = |pending: &mut Option<PendingAssistant>, out: &mut Vec<ChatMessage>| {
         if let Some(active) = pending.take() {
@@ -371,6 +411,7 @@ where
             continue;
         }
         let Ok(entry) = serde_json::from_str::<Value>(trimmed) else {
+            skipped_lines += 1;
             continue;
         };
 
@@ -420,9 +461,11 @@ where
                                     .get("is_error")
                                     .and_then(Value::as_bool)
                                     .unwrap_or(false);
+                                let output = truncate_field(output, TOOL_FIELD_MAX_BYTES);
                                 attach_tool_result(
                                     &mut pending_assistant,
                                     &mut messages,
+                                    &tool_index,
                                     tool_id,
                                     output,
                                     is_error,
@@ -453,7 +496,7 @@ where
                         id,
                         session_id: session_id.to_string(),
                         role: MessageRole::User,
-                        content: user_text_parts.join("\n"),
+                        content: truncate_field(user_text_parts.join("\n"), TEXT_BLOCK_MAX_BYTES),
                         timestamp: last_timestamp,
                         backend: Some(Backend::Claude),
                         ..Default::default()
@@ -528,7 +571,10 @@ where
                                 });
                                 if !duplicate {
                                     active.message.content_blocks.push(ContentBlock::Thinking {
-                                        thinking: thinking.to_string(),
+                                        thinking: truncate_field(
+                                            thinking.to_string(),
+                                            TEXT_BLOCK_MAX_BYTES,
+                                        ),
                                     });
                                 }
                             }
@@ -549,13 +595,16 @@ where
                                         .insert(text.to_string())
                                 });
                                 if !duplicate {
+                                    let text =
+                                        truncate_field(text.to_string(), TEXT_BLOCK_MAX_BYTES);
                                     if !active.message.content.is_empty() {
                                         active.message.content.push_str("\n\n");
                                     }
-                                    active.message.content.push_str(text);
-                                    active.message.content_blocks.push(ContentBlock::Text {
-                                        text: text.to_string(),
-                                    });
+                                    active.message.content.push_str(&text);
+                                    active
+                                        .message
+                                        .content_blocks
+                                        .push(ContentBlock::Text { text });
                                 }
                             }
                         }
@@ -573,7 +622,12 @@ where
                                 .and_then(Value::as_str)
                                 .unwrap_or("")
                                 .to_string();
-                            let input = block.get("input").cloned().unwrap_or(Value::Null);
+                            let mut input = block.get("input").cloned().unwrap_or(Value::Null);
+                            truncate_strings(&mut input);
+                            tool_index.insert(
+                                id.clone(),
+                                (messages.len(), active.message.tool_calls.len()),
+                            );
                             active.message.tool_calls.push(ToolCall {
                                 id: id.clone(),
                                 name,
@@ -611,16 +665,65 @@ where
     }
 
     flush_assistant(&mut pending_assistant, &mut messages);
+    if skipped_lines > 0 {
+        log::warn!(
+            "Skipped {} malformed transcript lines for session {}",
+            skipped_lines,
+            session_id
+        );
+    }
     messages
 }
 
+/// Parse the tail of a transcript file. Returns the most recent messages and
+/// whether older history was left out.
 pub fn parse_claude_transcript_file(
     path: &Path,
     session_id: &str,
-) -> Result<Vec<ChatMessage>, String> {
-    let file =
+) -> Result<(Vec<ChatMessage>, bool), String> {
+    let mut file =
         fs::File::open(path).map_err(|error| format!("Failed to open transcript file: {error}"))?;
-    let reader = BufReader::new(file);
-    let lines = reader.lines().map_while(Result::ok);
-    Ok(parse_claude_transcript_lines(lines, session_id))
+    let len = file
+        .metadata()
+        .map_err(|error| format!("Failed to stat transcript file: {error}"))?
+        .len();
+
+    // Start one byte before the window so a line that begins exactly on the
+    // boundary survives the partial-line skip below.
+    let cut = len > TRANSCRIPT_TAIL_BYTES;
+    let start = if cut {
+        len - TRANSCRIPT_TAIL_BYTES - 1
+    } else {
+        0
+    };
+    file.seek(SeekFrom::Start(start))
+        .map_err(|error| format!("Failed to seek transcript file: {error}"))?;
+    // `take` bounds memory even for one giant line or a file that is growing.
+    let mut reader = BufReader::new(file.take(TRANSCRIPT_TAIL_BYTES + 1));
+
+    let mut buffer = Vec::new();
+    if cut {
+        reader
+            .read_until(b'\n', &mut buffer)
+            .map_err(|error| format!("Failed to read transcript file: {error}"))?;
+    }
+    let lines = std::iter::from_fn(|| {
+        buffer.clear();
+        match reader.read_until(b'\n', &mut buffer) {
+            Ok(0) => None,
+            Ok(_) => Some(String::from_utf8_lossy(&buffer).into_owned()),
+            Err(error) => {
+                log::warn!(
+                    "Stopped reading herdr transcript {}: {error}",
+                    path.display()
+                );
+                None
+            }
+        }
+    });
+
+    let mut messages = parse_claude_transcript_lines(lines, session_id);
+    let excess = messages.len().saturating_sub(TRANSCRIPT_MAX_MESSAGES);
+    messages.drain(..excess);
+    Ok((messages, cut || excess > 0))
 }

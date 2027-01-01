@@ -35,6 +35,8 @@ interface AskUserQuestionProps {
   onSkip?: (toolCallId: string) => void
   /** Read-only mode (for already-answered questions) */
   readOnly?: boolean
+  /** Collapsed summary when nothing shows the question was answered */
+  unansweredSummary?: string
   /** Previously submitted answers (for read-only display) */
   submittedAnswers?: QuestionAnswer[]
   /** Intro text to show above questions (e.g., "Before we continue, I have some questions:") */
@@ -61,6 +63,7 @@ export function AskUserQuestion({
   onSubmit,
   onSkip,
   readOnly = false,
+  unansweredSummary = 'Skipped',
   submittedAnswers,
   introText,
   hasFollowUpMessage = false,
@@ -232,7 +235,7 @@ export function AskUserQuestion({
       // If a follow-up user message exists, the user DID respond — show "Answered"
       // but details are unavailable.
       if (hasFollowUpMessage) return 'Answered (details unavailable)'
-      return 'Skipped'
+      return unansweredSummary
     }
 
     const summaryParts: string[] = []
@@ -255,7 +258,13 @@ export function AskUserQuestion({
     return summaryParts.length > 0
       ? summaryParts.join(' | ')
       : 'Answered (details unavailable)'
-  }, [effectiveAnswers, questions, isSkipped, hasFollowUpMessage])
+  }, [
+    effectiveAnswers,
+    questions,
+    isSkipped,
+    hasFollowUpMessage,
+    unansweredSummary,
+  ])
 
   // Render collapsed summary for answered questions
   // Note: Show collapsed view when readOnly=true even if effectiveAnswers is undefined

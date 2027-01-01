@@ -49,6 +49,8 @@ interface MessageListProps {
   isFindingFixed: (sessionId: string, key: string) => boolean
   onCopyToInput?: (message: ChatMessage) => void
   hideApproveButtons?: boolean
+  /** Viewing only: render no control that acts on the session */
+  readOnly?: boolean
   completedDurationMs?: number | null
 }
 
@@ -86,6 +88,7 @@ export const MessageList = memo(function MessageList({
   isFindingFixed,
   onCopyToInput,
   hideApproveButtons,
+  readOnly,
   completedDurationMs,
 }: MessageListProps) {
   // Stable accessor for the full message list. Kept in a ref so the identity
@@ -180,6 +183,7 @@ export const MessageList = memo(function MessageList({
               isFindingFixed={isFindingFixed}
               onCopyToInput={onCopyToInput}
               hideApproveButtons={hideApproveButtons}
+              readOnly={readOnly}
               durationMs={durationMs}
             />
           </div>

@@ -27,6 +27,9 @@ const HERDR_LIST_TIMEOUT: Duration = Duration::from_secs(5);
 /// panes so they remain readable for `herdr_hide_closed_days`.
 const HERDR_CACHE_FILENAME: &str = "herdr-sessions-cache.json";
 
+/// Serializes the cache load/modify/save cycle so overlapping polls cannot interleave.
+static HERDR_CACHE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HerdrSession {
@@ -64,6 +67,8 @@ pub struct HerdrTranscriptResponse {
     pub messages: Vec<ChatMessage>,
     pub last_activity_at: u64,
     pub transcript_found: bool,
+    /// Older history was left out of `messages`.
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -206,6 +211,10 @@ fn extract_pane_entries(root: &Value) -> Option<&Vec<Value>> {
     if let Some(arr) = root.as_array() {
         return Some(arr);
     }
+    // herdr wraps the list: {"id":"…","result":{"type":"agent_list","agents":[…]}}
+    if let Some(arr) = root.pointer("/result/agents").and_then(Value::as_array) {
+        return Some(arr);
+    }
     for key in ["agents", "panes", "items", "data", "sessions"] {
         if let Some(arr) = root.get(key).and_then(Value::as_array) {
             return Some(arr);
@@ -333,7 +342,13 @@ fn parse_herdr_list_json(
                         .map(|n| if n > 10_000_000_000 { n / 1000 } else { n })
                         .or_else(|| v.as_str().and_then(parse_iso8601_secs))
                 })
-                .or(Some(last_activity_at.max(now_secs)))
+                // Not `now`: a pane herdr keeps reporting would return after every
+                // retention prune.
+                .or(Some(if last_activity_at > 0 {
+                    last_activity_at
+                } else {
+                    now_secs
+                }))
         };
 
         sessions.push(HerdrSession {
@@ -372,11 +387,16 @@ fn save_cache(cache_path: Option<&Path>, cache: &HerdrSessionsCache) {
         return;
     };
     if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+        if let Err(error) = fs::create_dir_all(parent) {
+            log::warn!(
+                "Failed to create herdr cache dir {}: {error}",
+                parent.display()
+            );
+        }
     }
-    let tmp = path.with_extension("json.tmp");
-    if fs::write(&tmp, json).is_ok() {
-        let _ = fs::rename(&tmp, path);
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    if let Err(error) = fs::write(&tmp, json).and_then(|()| fs::rename(&tmp, path)) {
+        log::warn!("Failed to write herdr cache {}: {error}", path.display());
     }
 }
 
@@ -415,7 +435,13 @@ pub fn list_herdr_sessions_with_config(
     now_secs: u64,
     timeout: Duration,
 ) -> HerdrSessionsResponse {
+    log::debug!(
+        "herdr list: hide_closed_days={}, binary={:?}",
+        hide_closed_days,
+        binary.map(|b| b.display().to_string())
+    );
     let Some(bin) = binary else {
+        log::debug!("herdr not installed; returning empty session list");
         return HerdrSessionsResponse {
             installed: false,
             available: false,
@@ -433,7 +459,7 @@ pub fn list_herdr_sessions_with_config(
                 (false, None)
             } else if !output.status.success() {
                 let stderr = String::from_utf8_lossy(&output.stderr);
-                log::debug!("herdr agent list exited non-zero: {}", stderr.trim());
+                log::warn!("herdr agent list exited non-zero: {}", stderr.trim());
                 (false, None)
             } else {
                 let stdout = String::from_utf8_lossy(&output.stdout);
@@ -447,11 +473,14 @@ pub fn list_herdr_sessions_with_config(
             }
         }
         Err(error) => {
-            log::debug!("Failed to spawn herdr binary {}: {error}", bin.display());
+            log::warn!("Failed to spawn herdr binary {}: {error}", bin.display());
             (false, None)
         }
     };
 
+    let _cache_guard = HERDR_CACHE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut cache = load_cache(cache_path);
 
     if let Some(current_sessions) = fetched {
@@ -481,8 +510,15 @@ pub fn list_herdr_sessions_with_config(
             }
         }
 
-        // Upsert current sessions into cache.
-        for (id, session) in current_map {
+        // Upsert current sessions into cache, preserving the first-observed closed_at.
+        for (id, mut session) in current_map {
+            if !session.is_live {
+                if let Some(prev_closed_at) =
+                    cache.sessions.get(&id).and_then(|prev| prev.closed_at)
+                {
+                    session.closed_at = Some(prev_closed_at);
+                }
+            }
             cache.sessions.insert(id, session);
         }
 
@@ -499,6 +535,11 @@ pub fn list_herdr_sessions_with_config(
         .filter(|session| should_keep_session(session, hide_closed_days, now_secs))
         .collect();
     sort_sessions(&mut sessions);
+    log::debug!(
+        "herdr list: returning {} sessions, available={}",
+        sessions.len(),
+        available
+    );
 
     HerdrSessionsResponse {
         installed: true,
@@ -526,6 +567,7 @@ pub fn read_herdr_session_with_root(
             messages: Vec::new(),
             last_activity_at: 0,
             transcript_found: false,
+            truncated: false,
         });
     };
 
@@ -536,11 +578,12 @@ pub fn read_herdr_session_with_root(
             messages: Vec::new(),
             last_activity_at: 0,
             transcript_found: false,
+            truncated: false,
         });
     };
 
     let last_activity_at = file_mtime_secs(&transcript_path);
-    let messages = parse_claude_transcript_file(&transcript_path, &canonical_id)?;
+    let (messages, truncated) = parse_claude_transcript_file(&transcript_path, &canonical_id)?;
 
     Ok(HerdrTranscriptResponse {
         session_id: canonical_id,
@@ -548,6 +591,7 @@ pub fn read_herdr_session_with_root(
         messages,
         last_activity_at,
         transcript_found: true,
+        truncated,
     })
 }
 
@@ -600,6 +644,15 @@ mod tests {
 
     fn fixture_fake_herdr() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-herdr")
+    }
+
+    /// The shape real `herdr agent list` prints.
+    fn envelope(agents: Value) -> String {
+        serde_json::json!({
+            "id": "cli:agent:list",
+            "result": { "type": "agent_list", "agents": agents }
+        })
+        .to_string()
     }
 
     fn write_transcript(
@@ -705,7 +758,7 @@ mod tests {
         let now = 1_750_000_000u64;
         fs::write(
             &response_file,
-            serde_json::json!([
+            envelope(serde_json::json!([
                 {
                     "agent": "claude",
                     "agent_session": { "kind": "id", "value": sid_1 },
@@ -713,7 +766,6 @@ mod tests {
                     "cwd": "/tmp/invented/api-service",
                     "pane_id": "w1:p1",
                     "workspace_id": "w1",
-                    "workspace_name": "Backend",
                     "terminal_title_stripped": "Refactor billing webhook",
                     "last_activity_at": now - 600
                 },
@@ -745,8 +797,7 @@ mod tests {
                     "workspace_id": "w2",
                     "terminal_title_stripped": "Invalid UUID ignored"
                 }
-            ])
-            .to_string(),
+            ])),
         )
         .unwrap();
 
@@ -783,12 +834,12 @@ mod tests {
         assert_eq!(res.sessions[0].status, "working");
         assert!(res.sessions[0].is_live);
         assert_eq!(res.sessions[1].session_id, sid_1);
-        assert_eq!(res.sessions[1].workspace_name.as_deref(), Some("Backend"));
+        assert_eq!(res.sessions[1].workspace_name, None);
 
         // Now sid_1 closes (disappears from herdr agent list).
         fs::write(
             &response_file,
-            serde_json::json!([
+            envelope(serde_json::json!([
                 {
                     "agent": "claude",
                     "agent_session": { "kind": "id", "value": sid_2 },
@@ -799,8 +850,7 @@ mod tests {
                     "terminal_title_stripped": "Fix mobile drawer swipe",
                     "last_activity_at": now + 10
                 }
-            ])
-            .to_string(),
+            ])),
         )
         .unwrap();
 
@@ -946,6 +996,72 @@ mod tests {
     }
 
     #[test]
+    fn parse_herdr_list_json_accepts_wrapper_object_shape() {
+        let stdout = r#"{"panes":[{"agent":"claude","agent_session":{"kind":"id","value":"11111111-1111-4111-8111-111111111111"},"agent_status":"idle","cwd":"/tmp/invented/wrap","pane_id":"w1:p1","workspace_id":"w1","terminal_title_stripped":"Wrapped","last_activity_at":1750000000}]}"#;
+        let sessions = parse_herdr_list_json(stdout, None, 1_750_000_060).unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(
+            sessions[0].session_id,
+            "11111111-1111-4111-8111-111111111111"
+        );
+        assert_eq!(sessions[0].title, "Wrapped");
+        assert!(sessions[0].is_live);
+    }
+
+    #[test]
+    fn parse_herdr_list_json_skips_non_id_agent_session_kind() {
+        let stdout = r#"[{"agent":"claude","agent_session":{"kind":"other","value":"11111111-1111-4111-8111-111111111111"},"cwd":"/tmp/invented/skip","pane_id":"w1:p1","workspace_id":"w1"}]"#;
+        let sessions = parse_herdr_list_json(stdout, None, 1_750_000_060).unwrap();
+        assert!(sessions.is_empty());
+    }
+
+    #[test]
+    fn parse_herdr_list_json_closed_flag_marks_session_closed_with_closed_at() {
+        let stdout = r#"[{"agent":"claude","agent_session":{"kind":"id","value":"22222222-2222-4222-8222-222222222222"},"closed":true,"cwd":"/tmp/invented/closed","pane_id":"w1:p2","workspace_id":"w1","last_activity_at":1750000000}]"#;
+        let sessions = parse_herdr_list_json(stdout, None, 1_750_000_060).unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].status, "closed");
+        assert!(!sessions[0].is_live);
+        assert!(sessions[0].closed_at.is_some());
+    }
+
+    #[test]
+    fn parse_herdr_list_json_exited_agent_status_normalizes_to_closed() {
+        let stdout = r#"[{"agent":"claude","agent_session":{"kind":"id","value":"33333333-3333-4333-8333-333333333333"},"agent_status":"exited","cwd":"/tmp/invented/exited","pane_id":"w1:p3","workspace_id":"w1","last_activity_at":1750000000}]"#;
+        let sessions = parse_herdr_list_json(stdout, None, 1_750_000_060).unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].status, "closed");
+        assert!(!sessions[0].is_live);
+    }
+
+    #[test]
+    fn parse_herdr_list_json_empty_stdout_returns_empty_ok() {
+        let sessions = parse_herdr_list_json("   \n", None, 1_750_000_060).unwrap();
+        assert!(sessions.is_empty());
+    }
+
+    #[test]
+    fn normalize_status_table_covers_live_closed_and_unknown_inputs() {
+        assert_eq!(
+            normalize_status(Some("Working"), false),
+            ("working".to_string(), true)
+        );
+        assert_eq!(normalize_status(None, false), ("unknown".to_string(), true));
+        assert_eq!(
+            normalize_status(Some(""), false),
+            ("unknown".to_string(), true)
+        );
+        assert_eq!(
+            normalize_status(Some("dead"), false),
+            ("closed".to_string(), false)
+        );
+        assert_eq!(
+            normalize_status(Some("idle"), true),
+            ("closed".to_string(), false)
+        );
+    }
+
+    #[test]
     fn hide_closed_days_zero_hides_closed_panes_immediately() {
         let session = HerdrSession {
             session_id: "66666666-6666-4666-8666-666666666666".to_string(),
@@ -965,6 +1081,32 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "live: requires a real herdr binary on this machine; run with --ignored"]
+    fn live_herdr_agent_list_returns_valid_claude_sessions() {
+        let Some(bin) = resolve_herdr_binary(None) else {
+            eprintln!("skipping: herdr binary not found");
+            return;
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let cache_path = temp.path().join("herdr-live-cache.json");
+        let response = list_herdr_sessions_with_config(
+            Some(&bin),
+            None,
+            Some(&cache_path),
+            DEFAULT_HERDR_HIDE_CLOSED_DAYS,
+            now_unix_secs(),
+            HERDR_LIST_TIMEOUT,
+        );
+        assert!(response.installed);
+        assert!(response.available, "herdr output was not understood");
+        for session in &response.sessions {
+            assert_eq!(session.session_id.len(), 36);
+            assert!(validate_session_id(&session.session_id).is_ok());
+            assert!(!session.cwd.is_empty());
+        }
+    }
+
+    #[test]
     fn app_preferences_herdr_fields_have_sensible_defaults() {
         let prefs: crate::AppPreferences = serde_json::from_str("{}").unwrap();
         assert_eq!(prefs.herdr_cli_path, None);
@@ -976,5 +1118,178 @@ mod tests {
         .unwrap();
         assert_eq!(custom.herdr_cli_path.as_deref(), Some("/tmp/fake-herdr"));
         assert_eq!(custom.herdr_hide_closed_days, 14);
+    }
+
+    #[test]
+    fn lists_sessions_from_the_real_envelope_shape() {
+        let response = list_herdr_sessions_with_config(
+            Some(&fixture_fake_herdr()),
+            None,
+            None,
+            7,
+            1_750_000_000,
+            Duration::from_secs(5),
+        );
+        assert!(response.available);
+        let mut titles: Vec<&str> = response.sessions.iter().map(|s| s.title.as_str()).collect();
+        titles.sort_unstable();
+        // The pane without `agent_session` is skipped.
+        assert_eq!(
+            titles,
+            [
+                "Add rate-limit headers to /v2/orders",
+                "Investigate mobile drawer swipe jitter"
+            ]
+        );
+    }
+
+    fn closed_pane(last_activity_at: Option<u64>) -> String {
+        let mut pane = serde_json::json!({
+            "agent": "claude",
+            "agent_session": { "kind": "id", "value": "77777777-7777-4777-8777-777777777777" },
+            "closed": true,
+            "cwd": "/tmp/invented/old",
+            "pane_id": "w1:p1",
+            "workspace_id": "w1"
+        });
+        if let Some(ts) = last_activity_at {
+            pane["last_activity_at"] = ts.into();
+        }
+        envelope(serde_json::json!([pane]))
+    }
+
+    fn fake_printing(dir: &Path, stdout: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let response = dir.join("response.json");
+        fs::write(&response, stdout).unwrap();
+        let bin = dir.join("herdr.sh");
+        fs::write(&bin, format!("#!/bin/sh\ncat '{}'\n", response.display())).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        bin
+    }
+
+    fn poll(bin: &Path, cache: &Path, now: u64) -> Vec<HerdrSession> {
+        list_herdr_sessions_with_config(
+            Some(bin),
+            None,
+            Some(cache),
+            7,
+            now,
+            Duration::from_secs(5),
+        )
+        .sessions
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn expired_closed_pane_still_reported_by_herdr_does_not_come_back() {
+        let temp = tempfile::tempdir().unwrap();
+        let now = 1_750_000_000;
+        let bin = fake_printing(temp.path(), &closed_pane(Some(now - 30 * 86_400)));
+        let cache = temp.path().join("cache.json");
+        assert!(poll(&bin, &cache, now).is_empty());
+        assert!(poll(&bin, &cache, now + 10).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn first_observed_closed_at_holds_across_polls() {
+        let temp = tempfile::tempdir().unwrap();
+        let now = 1_750_000_000;
+        let bin = fake_printing(temp.path(), &closed_pane(None));
+        let cache = temp.path().join("cache.json");
+        assert_eq!(poll(&bin, &cache, now)[0].closed_at, Some(now));
+        assert_eq!(poll(&bin, &cache, now + 3600)[0].closed_at, Some(now));
+        assert!(poll(&bin, &cache, now + 8 * 86_400).is_empty());
+    }
+
+    fn user_line(uuid: &str, text: &str) -> String {
+        serde_json::json!({
+            "type": "user",
+            "uuid": uuid,
+            "message": { "role": "user", "content": text }
+        })
+        .to_string()
+    }
+
+    fn read_invented(lines: &[u8]) -> HerdrTranscriptResponse {
+        let temp = tempfile::tempdir().unwrap();
+        let cwd = "/tmp/invented/big";
+        let sid = "88888888-8888-4888-8888-888888888888";
+        let path = write_transcript(temp.path(), cwd, sid, &[]);
+        fs::write(path, lines).unwrap();
+        read_herdr_session_with_root(Some(temp.path()), sid, cwd).unwrap()
+    }
+
+    #[test]
+    fn large_transcript_reads_only_the_tail_even_when_cut_inside_a_character() {
+        // A first line of 3-byte characters, longer than the window. The three
+        // paddings put the seek on each byte of a character.
+        for pad in 0..3 {
+            let mut data = user_line("big", &"€".repeat(3 * 1024 * 1024)).into_bytes();
+            data.push(b'\n');
+            data.extend(user_line("tail", &"x".repeat(pad + 1)).bytes());
+            data.push(b'\n');
+            let response = read_invented(&data);
+            assert!(response.truncated);
+            assert_eq!(response.messages.len(), 1);
+            assert_eq!(response.messages[0].id, "tail");
+        }
+    }
+
+    #[test]
+    fn invalid_utf8_line_does_not_stop_the_read() {
+        let mut data = b"\xff\xfe broken\n".to_vec();
+        data.extend(user_line("after", "still here").bytes());
+        let response = read_invented(&data);
+        assert!(!response.truncated);
+        assert_eq!(response.messages.len(), 1);
+        assert_eq!(response.messages[0].content, "still here");
+    }
+
+    #[test]
+    fn keeps_only_the_last_200_messages() {
+        let data: String = (0..250)
+            .map(|i| user_line(&format!("u{i}"), "hi") + "\n")
+            .collect();
+        let response = read_invented(data.as_bytes());
+        assert!(response.truncated);
+        assert_eq!(response.messages.len(), 200);
+        assert_eq!(response.messages[0].id, "u50");
+    }
+
+    #[test]
+    fn long_text_thinking_and_tool_fields_are_capped_on_char_boundaries() {
+        let long = "€".repeat(40_000);
+        let assistant = serde_json::json!({
+            "type": "assistant",
+            "uuid": "a1",
+            "message": { "content": [
+                { "type": "thinking", "thinking": long },
+                { "type": "text", "text": long },
+                { "type": "tool_use", "id": "t1", "name": "Write",
+                  "input": { "content": long, "nested": [long] } }
+            ] }
+        });
+        let result = serde_json::json!({
+            "type": "user",
+            "message": { "content": [
+                { "type": "tool_result", "tool_use_id": "t1", "content": long }
+            ] }
+        });
+        let data = format!("{}\n{assistant}\n{result}\n", user_line("u1", &long));
+        let response = read_invented(data.as_bytes());
+
+        let capped =
+            |text: &str, max: usize| text.ends_with("[... truncated]") && text.len() < max + 32;
+        assert!(capped(&response.messages[0].content, 64 * 1024));
+        let reply = &response.messages[1];
+        assert!(capped(&reply.content, 64 * 1024));
+        let json = serde_json::to_value(&reply.content_blocks).unwrap();
+        assert!(capped(json[0]["thinking"].as_str().unwrap(), 64 * 1024));
+        let tool = &reply.tool_calls[0];
+        assert!(capped(tool.output.as_deref().unwrap(), 16 * 1024));
+        assert!(capped(tool.input["content"].as_str().unwrap(), 16 * 1024));
+        assert!(capped(tool.input["nested"][0].as_str().unwrap(), 16 * 1024));
     }
 }

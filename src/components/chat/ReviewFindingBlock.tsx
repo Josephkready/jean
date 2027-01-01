@@ -32,6 +32,7 @@ interface ReviewFindingBlockProps {
   onFix: (finding: ReviewFinding, customSuggestion?: string) => Promise<void>
   onSelectionChange?: (selection: string) => void
   disabled?: boolean
+  readOnly?: boolean
 }
 
 const severityConfig: Record<
@@ -63,6 +64,7 @@ export function ReviewFindingBlock({
   onFix,
   onSelectionChange,
   disabled = false,
+  readOnly = false,
 }: ReviewFindingBlockProps) {
   // User toggle only — default expansion follows isFixed without copying it into state.
   // null means "use default": expanded when unfixed, collapsed when fixed.
@@ -168,7 +170,7 @@ export function ReviewFindingBlock({
             {/* Suggestions */}
             <div className="space-y-2">
               {/* Single suggestion - radio button with custom input below */}
-              {!isFixed && finding.suggestions.length === 1 && (
+              {!readOnly && !isFixed && finding.suggestions.length === 1 && (
                 <>
                   <RadioGroup
                     value={selectedOption}
@@ -214,7 +216,7 @@ export function ReviewFindingBlock({
               )}
 
               {/* Multiple suggestions - radio selection */}
-              {!isFixed && finding.suggestions.length > 1 && (
+              {!readOnly && !isFixed && finding.suggestions.length > 1 && (
                 <>
                   <RadioGroup
                     value={selectedOption}
@@ -264,8 +266,8 @@ export function ReviewFindingBlock({
                 </>
               )}
 
-              {/* Show selected suggestion when fixed */}
-              {isFixed && (
+              {/* Show selected suggestion when fixed, or when only viewing */}
+              {(isFixed || readOnly) && (
                 <pre className="text-xs rounded p-2 overflow-x-auto bg-muted/50 border">
                   <code>
                     {selectedOption === CUSTOM_OPTION
@@ -280,7 +282,7 @@ export function ReviewFindingBlock({
             </div>
 
             {/* Fix Button */}
-            {!isFixed && (
+            {!readOnly && !isFixed && (
               <div className="flex justify-end pt-1">
                 <Button onClick={handleFix} disabled={disabled || isFixing}>
                   {isFixing ? (
@@ -310,6 +312,7 @@ interface ReviewFindingsListProps {
   ) => Promise<void>
   isFixedFn: (findingKey: string) => boolean
   disabled?: boolean
+  readOnly?: boolean
 }
 
 /**
@@ -322,6 +325,7 @@ export function ReviewFindingsList({
   onFixAll,
   isFixedFn,
   disabled = false,
+  readOnly = false,
 }: ReviewFindingsListProps) {
   const [isFixingAll, setIsFixingAll] = useState(false)
   // Track selected suggestions for each finding (keyed by index). Only read
@@ -386,7 +390,7 @@ export function ReviewFindingsList({
             <span className="text-success ml-1">({fixedCount} fixed)</span>
           )}
         </span>
-        {unfixedCount > 0 && (
+        {!readOnly && unfixedCount > 0 && (
           <Button
             onClick={handleFixAll}
             disabled={disabled || isFixingAll}
@@ -420,6 +424,7 @@ export function ReviewFindingsList({
               handleSelectionChange(index, selection)
             }
             disabled={disabled}
+            readOnly={readOnly}
           />
         )
       })}

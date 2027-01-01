@@ -1,7 +1,8 @@
 import type { HerdrSession } from '@/types/herdr'
 
 export interface HerdrWorkspaceGroup {
-  workspaceId: string
+  /** Workspace ID for named workspaces, otherwise the working directory */
+  key: string
   label: string
   sessions: HerdrSession[]
   latestActivityAt: number
@@ -14,29 +15,29 @@ export interface HerdrStatusStyle {
 }
 
 /**
- * Group herdr sessions by workspace ID, ordering both sessions within each
- * workspace and the workspace groups themselves newest-first by last activity.
+ * Group herdr sessions by named workspace, or by working directory when the
+ * workspace has no name (herdr's `agent list` reports none). Sessions and
+ * groups are ordered newest-first by last activity.
  */
 export function groupHerdrSessionsByWorkspace(
   sessions: HerdrSession[]
 ): HerdrWorkspaceGroup[] {
-  const byWorkspace = new Map<string, HerdrWorkspaceGroup>()
+  const byKey = new Map<string, HerdrWorkspaceGroup>()
 
   for (const session of sessions) {
-    const workspaceId = session.workspaceId || 'default'
-    const label = session.workspaceName?.trim() || workspaceId
-    const existing = byWorkspace.get(workspaceId)
+    const name = session.workspaceName?.trim()
+    const cwd = session.cwd.replace(/\/+$/, '') || session.cwd
+    const key = name ? session.workspaceId || 'default' : cwd
+    const label = name || cwd.split('/').pop() || cwd
+    const existing = byKey.get(key)
     if (existing) {
       existing.sessions.push(session)
       if (session.lastActivityAt > existing.latestActivityAt) {
         existing.latestActivityAt = session.lastActivityAt
       }
-      if (!existing.label && label) {
-        existing.label = label
-      }
     } else {
-      byWorkspace.set(workspaceId, {
-        workspaceId,
+      byKey.set(key, {
+        key,
         label,
         sessions: [session],
         latestActivityAt: session.lastActivityAt,
@@ -44,7 +45,7 @@ export function groupHerdrSessionsByWorkspace(
     }
   }
 
-  const groups = [...byWorkspace.values()]
+  const groups = [...byKey.values()]
   for (const group of groups) {
     group.sessions.sort((a, b) => {
       if (b.lastActivityAt !== a.lastActivityAt) {

@@ -175,6 +175,8 @@ interface MessageItemProps {
   onCopyToInput?: (message: ChatMessage) => void
   /** Hide approve buttons (e.g. for Codex which has no native approval flow) */
   hideApproveButtons?: boolean
+  /** Viewing only: render no control that acts on the session */
+  readOnly?: boolean
   /** Hide the built-in cancelled marker when a parent compact row renders it externally */
   hideCancelledIndicator?: boolean
   /** Duration of this assistant message in ms (computed from user→assistant timestamp delta) */
@@ -220,11 +222,13 @@ export const MessageItem = memo(function MessageItem({
   isFindingFixed,
   onCopyToInput,
   hideApproveButtons,
+  readOnly = false,
   hideCancelledIndicator,
   durationMs,
   onSendAnswer,
 }: MessageItemProps) {
   const zenMode = useUIStore(state => state.zenMode)
+  const handleToolFileClick = readOnly ? undefined : onFileClick
   // Only show Approve button for the last message with ExitPlanMode
   const isLatestPlanRequest = messageIndex === lastPlanMessageIndex
 
@@ -377,9 +381,9 @@ export const MessageItem = memo(function MessageItem({
 
   // Only offer Restore after the agent turn finishes (not mid-stream).
   const showTurnRestore = useMemo(() => {
-    if (!userTurnHasFileEdits || !getMessages) return false
+    if (readOnly || !userTurnHasFileEdits || !getMessages) return false
     return isUserTurnFinished(getMessages(), messageIndex, isSending)
-  }, [userTurnHasFileEdits, getMessages, messageIndex, isSending])
+  }, [readOnly, userTurnHasFileEdits, getMessages, messageIndex, isSending])
 
   const handleCopyAssistantResponse = useCallback(() => {
     if (!assistantResponse) return
@@ -708,6 +712,7 @@ export const MessageItem = memo(function MessageItem({
                                       onFixAll={onFixAllFindings}
                                       isFixedFn={handleIsFindingFixed}
                                       disabled={isSending}
+                                      readOnly={readOnly}
                                     />
                                   )}
                                   {item.key === lastVisibleTextKey &&
@@ -753,7 +758,7 @@ export const MessageItem = memo(function MessageItem({
                                 subToolCalls={item.subTools}
                                 allToolCalls={message.tool_calls ?? []}
                                 nestedSubTools={item.nestedSubTools}
-                                onFileClick={onFileClick}
+                                onFileClick={handleToolFileClick}
                                 isStreaming={false}
                               />
                             )
@@ -761,7 +766,7 @@ export const MessageItem = memo(function MessageItem({
                             return (
                               <ToolCallInline
                                 toolCall={item.tool}
-                                onFileClick={onFileClick}
+                                onFileClick={handleToolFileClick}
                                 isStreaming={false}
                               />
                             )
@@ -769,7 +774,7 @@ export const MessageItem = memo(function MessageItem({
                             return (
                               <StackedGroup
                                 items={item.items}
-                                onFileClick={onFileClick}
+                                onFileClick={handleToolFileClick}
                                 isStreaming={false}
                               />
                             )
@@ -810,6 +815,9 @@ export const MessageItem = memo(function MessageItem({
                                 }
                                 onSkip={onQuestionSkip}
                                 readOnly={isAnswered}
+                                unansweredSummary={
+                                  readOnly ? 'Question' : undefined
+                                }
                                 submittedAnswers={
                                   isAnswered
                                     ? getSubmittedAnswers(
@@ -826,7 +834,7 @@ export const MessageItem = memo(function MessageItem({
                             return (
                               <ToolCallInline
                                 toolCall={item.tool}
-                                onFileClick={onFileClick}
+                                onFileClick={handleToolFileClick}
                                 isStreaming={false}
                               />
                             )
@@ -977,6 +985,7 @@ export const MessageItem = memo(function MessageItem({
                     onFixAll={onFixAllFindings}
                     isFixedFn={handleIsFindingFixed}
                     disabled={isSending}
+                    readOnly={readOnly}
                   />
                   {!fallbackPrePlanText && durationRow}
                 </>

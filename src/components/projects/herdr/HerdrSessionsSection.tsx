@@ -125,10 +125,13 @@ export function HerdrSessionsSection() {
           ) : (
             workspaceGroups.map(group => (
               <div
-                key={group.workspaceId}
-                data-testid={`herdr-workspace-${group.workspaceId}`}
+                key={group.key}
+                data-testid={`herdr-workspace-${group.key}`}
               >
-                <div className="px-1.5 pb-0.5 pt-1 text-2xs font-medium text-muted-foreground/70">
+                <div
+                  className="px-1.5 pb-0.5 pt-1 text-2xs font-medium text-muted-foreground/70"
+                  title={group.sessions[0]?.cwd}
+                >
                   {group.label}
                 </div>
                 <ul className="flex flex-col gap-px">

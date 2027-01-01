@@ -12,7 +12,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useIsMobile } from '@/hooks/use-mobile'
-import { useHerdrTranscript } from '@/services/herdr'
+import { useHerdrSessions, useHerdrTranscript } from '@/services/herdr'
 import { useHerdrStore } from '@/store/herdr-store'
 import { useUIStore } from '@/store/ui-store'
 import type { HerdrSession } from '@/types/herdr'
@@ -27,9 +27,12 @@ interface HerdrTranscriptViewProps {
   session: HerdrSession
 }
 
+const NEAR_BOTTOM_PX = 80
+
 const noop = () => undefined
 const noopAsync = async () => undefined
 const alwaysFalse = () => false
+const alwaysTrue = () => true
 const alwaysUndefined = () => undefined
 
 /**
@@ -47,6 +50,15 @@ export const HerdrTranscriptView = memo(function HerdrTranscriptView({
   const { data, isLoading, isFetching, isError, error, refetch } =
     useHerdrTranscript(session)
 
+  // The sidebar unmounts when the mobile drawer closes, so keep the open
+  // session's status and activity fresh from here too.
+  const { data: sessionList } = useHerdrSessions()
+  useEffect(() => {
+    if (sessionList?.sessions?.length) {
+      useHerdrStore.getState().syncActiveHerdrSession(sessionList.sessions)
+    }
+  }, [sessionList])
+
   const messages = data?.messages ?? []
   const transcriptFound = data?.transcriptFound ?? false
   const effectiveLastActivity = Math.max(
@@ -56,12 +68,27 @@ export const HerdrTranscriptView = memo(function HerdrTranscriptView({
   const statusStyle = getHerdrStatusStyle(session.status, session.isLive)
   const shortCwd = formatHerdrCwd(session.cwd)
 
-  // Scroll to bottom when switching sessions and messages load.
+  // Jump to the bottom on first load of a session. Later updates follow only
+  // if the reader is still near the bottom.
+  const scrolledSessionRef = useRef<string | null>(null)
+  const nearBottomRef = useRef(true)
+  const loadedMessages = data?.messages
   useEffect(() => {
     const el = scrollRef.current
-    if (!el || messages.length === 0) return
+    if (!el || !loadedMessages?.length) return
+    const firstLoad = scrolledSessionRef.current !== session.sessionId
+    if (!firstLoad && !nearBottomRef.current) return
+    scrolledSessionRef.current = session.sessionId
+    nearBottomRef.current = true
     el.scrollTop = el.scrollHeight
-  }, [session.sessionId, messages.length])
+  }, [session.sessionId, loadedMessages])
+
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current
+    if (!el) return
+    nearBottomRef.current =
+      el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX
+  }, [])
 
   const handleBack = useCallback(() => {
     useHerdrStore.getState().clearActiveHerdrSession()
@@ -115,10 +142,11 @@ export const HerdrTranscriptView = memo(function HerdrTranscriptView({
                 {shortCwd}
               </span>
             </span>
-            <span className="shrink-0 text-[11px]">
-              {session.workspaceName || session.workspaceId}
-              {session.paneId ? ` · ${session.paneId}` : ''}
-            </span>
+            {session.workspaceName && (
+              <span className="shrink-0 text-[11px]">
+                {session.workspaceName}
+              </span>
+            )}
             {effectiveLastActivity > 0 && (
               <span className="inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums">
                 <Clock className="size-3" />
@@ -145,9 +173,16 @@ export const HerdrTranscriptView = memo(function HerdrTranscriptView({
       {/* Transcript messages */}
       <div
         ref={scrollRef}
+        onScroll={handleScroll}
+        data-testid="herdr-transcript-scroll"
         className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 sm:px-6"
       >
         <div className="mx-auto flex w-full max-w-4xl flex-col">
+          {data?.truncated && (
+            <p className="pb-3 text-center text-xs text-muted-foreground">
+              Older messages are not shown
+            </p>
+          )}
           {isLoading ? (
             <div
               className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground"
@@ -156,7 +191,7 @@ export const HerdrTranscriptView = memo(function HerdrTranscriptView({
               <Loader2 className="size-4 animate-spin" />
               <span>Loading transcript…</span>
             </div>
-          ) : isError ? (
+          ) : isError && !data ? (
             <div
               role="alert"
               className="flex flex-col items-center justify-center gap-2 py-12 text-center"
@@ -209,11 +244,12 @@ export const HerdrTranscriptView = memo(function HerdrTranscriptView({
               onFileClick={noop}
               onFixFinding={noopAsync}
               onFixAllFindings={noopAsync}
-              isQuestionAnswered={alwaysFalse}
+              isQuestionAnswered={alwaysTrue}
               getSubmittedAnswers={alwaysUndefined}
               areQuestionsSkipped={alwaysFalse}
               isFindingFixed={alwaysFalse}
               hideApproveButtons
+              readOnly
             />
           )}
         </div>
@@ -229,7 +265,9 @@ export const HerdrTranscriptView = memo(function HerdrTranscriptView({
           <span className="truncate">
             Read-only herdr transcript
             {session.isLive
-              ? ` · live in pane ${session.paneId || session.workspaceId}`
+              ? session.paneId
+                ? ` · live in pane ${session.paneId}`
+                : ' · live'
               : ' · pane closed'}
           </span>
         </div>

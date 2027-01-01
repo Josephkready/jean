@@ -37,4 +37,6 @@ export interface HerdrTranscriptResponse {
   messages: ChatMessage[]
   lastActivityAt: number
   transcriptFound: boolean
+  /** Older history was left out of `messages`. */
+  truncated: boolean
 }
